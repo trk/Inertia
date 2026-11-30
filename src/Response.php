@@ -270,6 +270,20 @@ final class Response implements Stringable
 		return $this;
 	}
 
+	/**
+	 * Configure a `204 No Content` + `Precognition-Success: true` response for passed live validation.
+	 */
+	public function precognitionSuccess(bool $emitNow = true): self
+	{
+		$this->setStatusCode(204, $emitNow);
+		$this->vary('Precognition', $emitNow);
+		$this->setHeader('Precognition', 'true', $emitNow);
+		$this->setHeader('Precognition-Success', 'true', $emitNow);
+		$this->setHeader('Cache-Control', 'no-store, private', $emitNow);
+
+		return $this;
+	}
+
 	public function applyHeaders(): void
 	{
 		if (headers_sent()) {

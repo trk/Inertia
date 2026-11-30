@@ -36,6 +36,7 @@ use ProcessWire\User;
 use ProcessWire\Wire;
 use ProcessWire\WireArray;
 use ProcessWire\WireData;
+use ProcessWire\WireMailInterface;
 use Totoglu\Inertia\Contracts\InertiaSerializable;
 use Totoglu\Inertia\Props\AlwaysProp;
 use Totoglu\Inertia\Props\DeferredProp;
@@ -704,7 +705,7 @@ final class PropResolver extends Wire
 						return null;
 					}
 					$user = $this->wire()->user;
-					$userLang = $user instanceof User ? $user->language : null;
+					$userLang = $user->language;
 
 					return [
 						'id' => (int) $value->id,
@@ -854,7 +855,7 @@ final class PropResolver extends Wire
 					return $this->evaluateArray($items, $path, $bypassPartialFilter, $depth + 1);
 				}
 
-				if ($value instanceof Config || $value instanceof Session || $value instanceof Password || $value instanceof Module) {
+				if ($value instanceof Config || $value instanceof Session || $value instanceof Password || $value instanceof Module || $value instanceof WireMailInterface) {
 					return null;
 				}
 
@@ -1121,7 +1122,8 @@ final class PropResolver extends Wire
 			|| $this->activeRequest->isMutatingMethod()
 			|| $this->activeRequest->json() !== []
 			|| $this->activeRequest->getArray() !== []
-			|| $_GET !== [];
+			|| $this->wire()->input->get->count() > 0
+			|| $this->wire()->input->queryString() !== '';
 		$cacheKey = $hasDynamicContext ? null : $this->buildOnceCacheKey($trackingKey);
 
 		if ($effectiveTtl !== null && $effectiveTtl > 0 && $cacheKey !== null && !$prop->isFresh()) {
@@ -1172,28 +1174,24 @@ final class PropResolver extends Wire
 				return null;
 			}
 
-			/** @var User|null $user */
 			$user = $wire->user;
-			$langId = $user instanceof User && $user->language instanceof Language
+			$langId = $user->language instanceof Language
 				? (int) $user->language->id
 				: 0;
-			$authSegment = ($user instanceof User && $user->isLoggedin())
+			$authSegment = $user->isLoggedin()
 				? ':u' . (int) $user->id
 				: ':guest';
-			$roleSegment = '';
-			if ($user instanceof User) {
-				$roleIds = [];
-				$rolesField = $user->get('roles');
-				if (is_iterable($rolesField)) {
-					foreach ($rolesField as $role) {
-						if ($role instanceof Role && $role->id > 0) {
-							$roleIds[] = (int) $role->id;
-						}
+			$roleIds = [];
+			$rolesField = $user->get('roles');
+			if (is_iterable($rolesField)) {
+				foreach ($rolesField as $role) {
+					if ($role instanceof Role && $role->id > 0) {
+						$roleIds[] = (int) $role->id;
 					}
 				}
-				sort($roleIds);
-				$roleSegment = implode(',', array_unique($roleIds));
 			}
+			sort($roleIds);
+			$roleSegment = implode(',', array_unique($roleIds));
 
 			$input = $wire->input;
 			$config = $wire->config;
@@ -1253,6 +1251,18 @@ final class PropResolver extends Wire
 			$this->wire()->log->error('Inertia template cache TTL resolution failed: ' . $e->getMessage());
 
 			return null;
+		}
+	}
+
+	/**
+	 * Clear all `OnceProp` server-side `WireCache` entries (e.g., when template or field access rules change).
+	 */
+	public function clearOnceCache(): void
+	{
+		try {
+			$this->wire()->cache->deleteFor(self::ONCE_CACHE_NAMESPACE);
+		} catch (Throwable $e) {
+			$this->wire()->log->error('Inertia OnceProp cache clear failed: ' . $e->getMessage());
 		}
 	}
 

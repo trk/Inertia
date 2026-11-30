@@ -420,10 +420,8 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			$wire->addHookAfter('Pages::saved', $this, 'hookAfterPageSavedOrDeleted');
 			$wire->addHookAfter('Pages::deleted', $this, 'hookAfterPageSavedOrDeleted');
 			$wire->addHookAfter('Pages::trashed', $this, 'hookAfterPageSavedOrDeleted');
-			if (PHP_SAPI !== 'cli' && (bool) $config->debug && (bool) $this->autoGenerateTypes) {
-				$wire->addHookAfter('Templates::saved', $this, 'hookAfterSchemaSaved');
-				$wire->addHookAfter('Fields::saved', $this, 'hookAfterSchemaSaved');
-			}
+			$wire->addHookAfter('Templates::saved', $this, 'hookAfterSchemaSaved');
+			$wire->addHookAfter('Fields::saved', $this, 'hookAfterSchemaSaved');
 		}
 	}
 
@@ -1091,7 +1089,7 @@ class Inertia extends WireData implements Module, ConfigurableModule
 		}
 
 		if ($terminate) {
-			$this->wire()->session->redirect($safeUrl, false);
+			$this->wire()->session->location($safeUrl);
 		}
 
 		if ($isLocalTarget) {
@@ -1148,8 +1146,11 @@ class Inertia extends WireData implements Module, ConfigurableModule
 		$rootPrefix = $rootUrl !== '' ? '/' . $rootUrl . '/' : '/';
 
 		if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {
+			$relPath = (string) (parse_url($url, PHP_URL_PATH) ?? '/');
+			if (preg_match('#(^|/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(/|$)#i', $relPath) === 1) {
+				return false;
+			}
 			if ($rootPrefix !== '/') {
-				$relPath = (string) (parse_url($url, PHP_URL_PATH) ?? '/');
 				$trimmedRoot = rtrim($rootPrefix, '/');
 				return $relPath === $trimmedRoot || str_starts_with($relPath, $rootPrefix);
 			}
@@ -1172,8 +1173,12 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			return false;
 		}
 
+		$absPath = (string) ($parts['path'] ?? '/');
+		if (preg_match('#(^|/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(/|$)#i', $absPath) === 1) {
+			return false;
+		}
+
 		if ($rootPrefix !== '/') {
-			$absPath = (string) ($parts['path'] ?? '/');
 			$trimmedRoot = rtrim($rootPrefix, '/');
 			if ($absPath !== $trimmedRoot && !str_starts_with($absPath, $rootPrefix)) {
 				return false;
@@ -1278,6 +1283,161 @@ class Inertia extends WireData implements Module, ConfigurableModule
 		$this->withErrors($errors, $bag);
 
 		return $this->back($fallbackUrl, $terminate);
+	}
+
+	/**
+	 * Encode a ProcessWire-safe JSON response for `useHttp()` and non-navigation XHR endpoints,
+	 * resolving `Page`, `User`, and media objects through `PropResolver` while blocking sensitive core objects.
+	 *
+	 * @param array<string, string> $headers
+	 */
+	public function json(mixed $data, int $status = 200, array $headers = []): string
+	{
+		$this->clearActivePageResponse();
+		$effectiveStatus = max(100, min(599, $status));
+		$resolved = self::withoutEntityEncoding(fn(): mixed => $this->resolver->resolveValue($data));
+
+		$this->response->setStatusCode($effectiveStatus);
+		$this->response->setHeader('Content-Type', 'application/json; charset=utf-8');
+
+		$hasExplicitCacheControl = false;
+		foreach ($headers as $headerName => $headerVal) {
+			if (strcasecmp(trim($headerName), 'Cache-Control') === 0) {
+				$hasExplicitCacheControl = true;
+			}
+			$this->response->setHeader($headerName, $headerVal);
+		}
+
+		if (!$hasExplicitCacheControl && ($effectiveStatus >= 400 || $this->wire()->user->isLoggedin())) {
+			$this->response->setHeader('Cache-Control', 'no-store, private');
+		}
+
+		$this->ensureXsrfCookie();
+		$this->response->applyHeaders();
+
+		$encoded = json_encode(
+			$resolved,
+			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR
+		);
+
+		return is_string($encoded) ? $encoded : '{}';
+	}
+
+	/**
+	 * Return a structured `422 Unprocessable Entity` JSON validation error response compatible with
+	 * Inertia v3 `useHttp()` and Precognition live-validation requests.
+	 *
+	 * @param array<string, mixed>|InputfieldWrapper $errors
+	 */
+	public function validationErrors(array|InputfieldWrapper $errors, ?string $message = null, int $status = 422): string
+	{
+		$normalized = ErrorBag::normalizeErrors($errors);
+		$effectiveStatus = max(400, min(499, $status));
+
+		$summaryMessage = ($message !== null && trim($message) !== '') ? trim($message) : '';
+		if ($summaryMessage === '') {
+			foreach ($normalized as $messages) {
+				if ($messages !== []) {
+					$summaryMessage = $messages[0];
+					break;
+				}
+			}
+		}
+		if ($summaryMessage === '') {
+			$summaryMessage = 'The given data was invalid.';
+		}
+
+		$headers = [
+			'Cache-Control' => 'no-store, private',
+		];
+		if ($this->request->isPrecognitive()) {
+			$this->response->vary('Precognition');
+			$headers['Precognition'] = 'true';
+		}
+
+		return $this->json(
+			[
+				'message' => $summaryMessage,
+				'errors' => $normalized === [] ? (object) [] : $normalized,
+			],
+			$effectiveStatus,
+			$headers
+		);
+	}
+
+	/**
+	 * Handle an inbound Precognition live-validation request (`Precognition: true`).
+	 *
+	 * Returns `null` on normal (non-precognitive) requests so the caller continues executing side effects.
+	 * On precognitive requests, enforces demo-mode and CSRF guards, evaluates `$validator`, filters errors by
+	 * `Precognition-Validate-Only`, and returns either `''` (`204 No Content` + `Precognition-Success: true`)
+	 * or a `422` JSON validation error payload.
+	 *
+	 * @param callable(Request, list<string>): (array<string, mixed>|InputfieldWrapper)|array<string, mixed>|InputfieldWrapper $validator
+	 */
+	public function precognition(callable|array|InputfieldWrapper $validator): ?string
+	{
+		if (!$this->request->isPrecognitive()) {
+			return null;
+		}
+
+		if ($this->request->isDemoModeBlocked()) {
+			$this->enforceDemoModeGuard();
+			$this->response->vary('Precognition');
+
+			return $this->json(
+				['message' => 'Write operations are disabled in demo mode.'],
+				403,
+				[
+					'Precognition' => 'true',
+					'Cache-Control' => 'no-store, private',
+				]
+			);
+		}
+
+		$this->request->syncInboundInput((bool) $this->syncJsonToPost);
+
+		if (
+			$this->request->isMutatingMethod()
+			&& (bool) $this->wire()->config->protectCSRF
+			&& !$this->request->validateCsrf(false)
+		) {
+			$this->response->vary('Precognition');
+
+			return $this->json(
+				['message' => 'Request security validation failed.'],
+				403,
+				[
+					'Precognition' => 'true',
+					'Cache-Control' => 'no-store, private',
+				]
+			);
+		}
+
+		$only = $this->request->precognitiveOnly();
+		$rawErrors = is_callable($validator)
+			? $validator($this->request, $only)
+			: $validator;
+
+		$normalized = (is_array($rawErrors) || $rawErrors instanceof InputfieldWrapper)
+			? ErrorBag::normalizeErrors($rawErrors)
+			: [];
+
+		if ($only !== []) {
+			$allowed = array_flip($only);
+			$normalized = array_intersect_key($normalized, $allowed);
+		}
+
+		if ($normalized === []) {
+			$this->clearActivePageResponse();
+			$this->ensureXsrfCookie();
+			$this->response->precognitionSuccess();
+			$this->response->applyHeaders();
+
+			return '';
+		}
+
+		return $this->validationErrors($normalized);
 	}
 
 	public function setSsrGateway(SsrGatewayInterface $gateway): self
@@ -1973,7 +2133,7 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			return;
 		}
 
-		if (in_array($this->response->getStatusCode(), [301, 302, 303, 307, 308, 409], true)) {
+		if (in_array($this->response->getStatusCode(), [204, 301, 302, 303, 307, 308, 409], true)) {
 			if ($page instanceof Page) {
 				$this->evictPageRenderCacheIfCreated($page, $event);
 			}
@@ -2148,7 +2308,10 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	protected function hookAfterSchemaSaved(HookEvent $event): void
 	{
-		if (PHP_SAPI === 'cli') {
+		$this->resolver->clearOnceCache();
+
+		$wire = $event->wire();
+		if (PHP_SAPI === 'cli' || !(bool) $wire->config->debug || !(bool) $this->autoGenerateTypes) {
 			return;
 		}
 
@@ -2157,7 +2320,7 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			return;
 		}
 
-		$this->regenerateTypesSafely($this->_('schema save'), $event->wire());
+		$this->regenerateTypesSafely($this->_('schema save'), $wire);
 	}
 
 	/**
@@ -2765,11 +2928,11 @@ class Inertia extends WireData implements Module, ConfigurableModule
 				? substr($trimmedPattern, 0, -2)
 				: null;
 			if (
-				fnmatch($pattern, $rawUrl)
-				|| fnmatch($pattern, $urlPath)
-				|| fnmatch($cleanPattern, $url)
-				|| fnmatch($trimmedPattern, $trimmedUrl)
-				|| ($baseWildcardPattern !== null && $trimmedUrl === $baseWildcardPattern)
+				fnmatch($pattern, $rawUrl, FNM_CASEFOLD)
+				|| fnmatch($pattern, $urlPath, FNM_CASEFOLD)
+				|| fnmatch($cleanPattern, $url, FNM_CASEFOLD)
+				|| fnmatch($trimmedPattern, $trimmedUrl, FNM_CASEFOLD)
+				|| ($baseWildcardPattern !== null && strcasecmp($trimmedUrl, $baseWildcardPattern) === 0)
 				|| ($component !== '' && fnmatch($pattern, $component))
 			) {
 				return true;

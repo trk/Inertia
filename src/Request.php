@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Totoglu\Inertia;
 
-use ProcessWire\SessionCSRF;
 use ProcessWire\Wire;
 use ProcessWire\WireInput;
 use ProcessWire\WirePermissionException;
@@ -124,10 +123,7 @@ class Request extends Wire
 			$_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']
 		);
 		$_SERVER['REQUEST_METHOD'] = 'GET';
-		$input = $this->wireInput();
-		if ($input !== null) {
-			$input->post->removeAll();
-		}
+		$this->wireInput()->post->removeAll();
 	}
 
 	/**
@@ -253,19 +249,36 @@ class Request extends Wire
 	}
 
 	/**
-	 * Return ProcessWire's native `WireInput` instance (`$this->wire()->input`) when available.
+	 * Determine whether the inbound request is a Precognition live-validation probe (`Precognition: true`).
 	 */
-	public function wireInput(): ?WireInput
+	public function isPrecognitive(): bool
 	{
-		try {
-			$input = $this->wire()->input;
+		return strtolower(trim((string) ($this->header('Precognition') ?? ''))) === 'true';
+	}
 
-			return $input instanceof WireInput ? $input : null;
-		} catch (Throwable $e) {
-			$this->logRequestError('wireInput', $e);
-
-			return null;
+	/**
+	 * Return the validated field names requested via `Precognition-Validate-Only`.
+	 *
+	 * @return list<string>
+	 */
+	public function precognitiveOnly(): array
+	{
+		$keys = [];
+		foreach ($this->parseCsvHeader($this->header('Precognition-Validate-Only')) as $key) {
+			if (self::isSafeInputKey($key)) {
+				$keys[] = $key;
+			}
 		}
+
+		return $keys;
+	}
+
+	/**
+	 * Return ProcessWire's native `WireInput` instance (`$this->wire()->input`).
+	 */
+	public function wireInput(): WireInput
+	{
+		return $this->wire()->input;
 	}
 
 	/**
@@ -308,18 +321,13 @@ class Request extends Wire
 	 */
 	public function uri(): string
 	{
-		$input = $this->wireInput();
-		if ($input !== null) {
-			try {
-				return (string) $input->url(true);
-			} catch (Throwable $e) {
-				$this->logRequestError('uri', $e);
+		try {
+			return (string) $this->wireInput()->url(true);
+		} catch (Throwable $e) {
+			$this->logRequestError('uri', $e);
 
-				return '';
-			}
+			return '';
 		}
-
-		return '';
 	}
 
 	/**
@@ -353,7 +361,7 @@ class Request extends Wire
 		$baseMethod = $this->resolveUnspoofedVerb();
 
 		if ($baseMethod === 'POST') {
-			$postSpoof = $input !== null ? $input->post('_method') : null;
+			$postSpoof = $input->post('_method');
 			$jsonSpoof = ($this->isJson() || ($this->rawBodyOverride !== null && !$this->isUrlEncodedForm()))
 				? ($this->decodeRawJson()['_method'] ?? null)
 				: null;
@@ -399,23 +407,12 @@ class Request extends Wire
 			}
 		}
 
-		$input = $this->wireInput();
-		if ($input !== null) {
-			try {
-				$detectedMethod = strtoupper(trim((string) $input->requestMethod()));
-				if ($detectedMethod !== '') {
-					return $detectedMethod;
-				}
-			} catch (Throwable $e) {
-				$this->logRequestError('requestMethod', $e);
-			}
+		$detectedMethod = strtoupper(trim((string) $this->wireInput()->requestMethod()));
+		if ($detectedMethod !== '') {
+			return $detectedMethod;
 		}
 
-		$serverMethod = strtoupper(trim((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')));
-
-		return in_array($serverMethod, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], true)
-			? $serverMethod
-			: 'GET';
+		return 'GET';
 	}
 
 	/**
@@ -602,12 +599,7 @@ class Request extends Wire
 			return;
 		}
 
-		$input = $this->wireInput();
-		if ($input === null) {
-			return;
-		}
-
-		$post = $input->post;
+		$post = $this->wireInput()->post;
 		if ($this->isUrlEncodedForm()) {
 			$payload = $this->decodeRawFormBody();
 		} elseif ($this->isJson() || $this->rawBodyOverride !== null) {
@@ -648,12 +640,7 @@ class Request extends Wire
 			return;
 		}
 
-		$input = $this->wireInput();
-		if ($input === null) {
-			return;
-		}
-
-		$post = $input->post;
+		$post = $this->wireInput()->post;
 		$jsonPayload = ($this->isJson() || ($this->rawBodyOverride !== null && !$this->isUrlEncodedForm())) ? $this->decodeRawJson() : [];
 		$formPayload = (!$this->isJson() && $this->isUrlEncodedForm()) ? $this->decodeRawFormBody() : [];
 		$candidates = [
@@ -749,13 +736,8 @@ class Request extends Wire
 			}
 		}
 
-		$input = $this->wireInput();
-		if ($input === null) {
-			return $normalizedKey === '' ? [] : $fallback;
-		}
-
 		try {
-			return $input->get($normalizedKey, $valid, $fallback);
+			return $this->wireInput()->get($normalizedKey, $valid, $fallback);
 		} catch (Throwable $e) {
 			$this->logRequestError('get', $e);
 
@@ -780,9 +762,6 @@ class Request extends Wire
 		}
 
 		$input = $this->wireInput();
-		if ($input === null) {
-			return $normalizedKey === '' ? [] : $fallback;
-		}
 
 		if ($this->isDemoModeBlocked()) {
 			$this->purgeMutatingGlobals();
@@ -825,20 +804,15 @@ class Request extends Wire
 	 */
 	public function getArray(): array
 	{
-		$input = $this->wireInput();
-		if ($input !== null && is_object($input->get) && method_exists($input->get, 'getArray')) {
-			try {
-				$arr = $input->get->getArray();
+		try {
+			$arr = $this->wireInput()->get->getArray();
 
-				return is_array($arr) ? self::sanitizeInputTree($arr) : [];
-			} catch (Throwable $e) {
-				$this->logRequestError('getArray', $e);
+			return is_array($arr) ? self::sanitizeInputTree($arr) : [];
+		} catch (Throwable $e) {
+			$this->logRequestError('getArray', $e);
 
-				return [];
-			}
+			return [];
 		}
-
-		return [];
 	}
 
 	/**
@@ -855,16 +829,12 @@ class Request extends Wire
 
 		$this->syncInboundInput();
 
-		$input = $this->wireInput();
-		$post = [];
-		if ($input !== null && is_object($input->post) && method_exists($input->post, 'getArray')) {
-			try {
-				$arr = $input->post->getArray();
-				$post = is_array($arr) ? self::sanitizeInputTree($arr) : [];
-			} catch (Throwable $e) {
-				$this->logRequestError('postArray', $e);
-				$post = [];
-			}
+		try {
+			$arr = $this->wireInput()->post->getArray();
+			$post = is_array($arr) ? self::sanitizeInputTree($arr) : [];
+		} catch (Throwable $e) {
+			$this->logRequestError('postArray', $e);
+			$post = [];
 		}
 
 		if (!$this->shouldSyncJsonToPost()) {
@@ -886,13 +856,13 @@ class Request extends Wire
 	public function all(): array
 	{
 		$input = $this->wireInput();
-		$get = $input !== null ? self::sanitizeInputTree($input->get->getArray()) : [];
+		$get = self::sanitizeInputTree($input->get->getArray());
 
 		if ($this->isDemoModeBlocked()) {
 			return $get;
 		}
 
-		$post = $input !== null ? self::sanitizeInputTree($input->post->getArray()) : [];
+		$post = self::sanitizeInputTree($input->post->getArray());
 		$formPayload = $this->isUrlEncodedForm() ? $this->decodeRawFormBody() : [];
 
 		return array_replace($get, $post, $formPayload, $this->json());
@@ -1087,12 +1057,9 @@ class Request extends Wire
 			}
 		}
 
-		$input = $this->wireInput();
-		if ($input !== null) {
-			$pageNum = $input->pageNum();
-			if ($pageNum >= 1) {
-				return min($pageNum, $maxPageNum);
-			}
+		$pageNum = $this->wireInput()->pageNum();
+		if ($pageNum >= 1) {
+			return min($pageNum, $maxPageNum);
 		}
 
 		return 1;
@@ -1131,22 +1098,11 @@ class Request extends Wire
 		}
 		$this->syncCsrfToPost();
 
-		$session = $this->wire()->session;
-		$csrf = $session->CSRF;
-		if (!$csrf instanceof SessionCSRF && (!is_object($csrf) || !method_exists($csrf, 'hasValidToken'))) {
-			if ($throwException) {
-				throw new WirePermissionException($this->_('Request security validation failed. Please refresh the page and try again.'));
-			}
-
-			return false;
-		}
-
+		$csrf = $this->wire()->session->CSRF;
 		$valid = (bool) $csrf->hasValidToken('', false);
 
 		if (!$valid) {
-			if ($csrf instanceof SessionCSRF || method_exists($csrf, 'resetToken')) {
-				$csrf->resetToken();
-			}
+			$csrf->resetToken();
 			if ($throwException) {
 				throw new WirePermissionException($this->_('Request security validation failed. Please refresh the page and try again.'));
 			}
@@ -1172,7 +1128,7 @@ class Request extends Wire
 		}
 
 		$input = $this->wireInput();
-		if ($input !== null && method_exists($input, 'getHeader')) {
+		if (method_exists($input, 'getHeader')) {
 			try {
 				if ($input->getHeader($canonical) !== null || $input->getHeader($name) !== null) {
 					return true;
@@ -1220,7 +1176,7 @@ class Request extends Wire
 		}
 
 		$input = $this->wireInput();
-		if ($input !== null && method_exists($input, 'getHeader')) {
+		if (method_exists($input, 'getHeader')) {
 			try {
 				$value = $input->getHeader($canonical);
 				if ($value !== null && trim((string) $value) !== '') {
@@ -1285,6 +1241,8 @@ class Request extends Wire
 			'X-Inertia-Except-Once-Props' => 'except-once-props',
 			'X-Inertia-Infinite-Scroll-Merge-Intent' => 'infinite-scroll-merge-intent',
 			'X-Inertia-Error-Bag' => 'error-bag',
+			'Precognition' => 'precognition',
+			'Precognition-Validate-Only' => 'precognition-validate-only',
 			'Purpose' => 'purpose',
 			'Sec-Purpose' => 'sec-purpose',
 		];

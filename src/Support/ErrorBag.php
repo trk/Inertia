@@ -136,6 +136,83 @@ final class ErrorBag extends Wire
 	}
 
 	/**
+	 * Normalize validation errors from an associative array or `InputfieldWrapper` into
+	 * a `field => list<string>` map suitable for JSON `422` and Precognition responses.
+	 *
+	 * @param array<string, mixed>|InputfieldWrapper $errors
+	 * @return array<string, list<string>>
+	 */
+	public static function normalizeErrors(array|InputfieldWrapper $errors): array
+	{
+		$normalized = [];
+
+		if ($errors instanceof InputfieldWrapper) {
+			foreach ($errors->getAll() as $inputfield) {
+				if (!$inputfield instanceof Inputfield) {
+					continue;
+				}
+				$fieldErrors = $inputfield->getErrors(true);
+				if (!is_array($fieldErrors) || $fieldErrors === []) {
+					continue;
+				}
+				$rawAttrName = $inputfield->attr('name');
+				$attrName = is_scalar($rawAttrName) ? (string) $rawAttrName : '';
+				$name = $attrName !== '' ? $attrName : (string) $inputfield->name;
+				if ($name === '' || !Request::isSafeInputKey($name)) {
+					continue;
+				}
+				foreach ($fieldErrors as $errMsg) {
+					$text = trim(Request::scalarString($errMsg));
+					if ($text !== '') {
+						$normalized[$name][] = $text;
+					}
+				}
+			}
+
+			if ($normalized === []) {
+				$formErrors = $errors->getErrors(true);
+				if (is_array($formErrors) && $formErrors !== []) {
+					foreach ($formErrors as $errMsg) {
+						$text = trim(Request::scalarString($errMsg));
+						if ($text !== '') {
+							$normalized['form'][] = $text;
+						}
+					}
+				}
+			}
+
+			return $normalized;
+		}
+
+		foreach ($errors as $key => $value) {
+			if (!is_string($key) || !Request::isSafeInputKey($key)) {
+				continue;
+			}
+			if (is_scalar($value) || $value instanceof \Stringable) {
+				$text = trim((string) $value);
+				if ($text !== '') {
+					$normalized[$key] = [$text];
+				}
+				continue;
+			}
+			if (is_array($value)) {
+				$messages = [];
+				foreach ($value as $item) {
+					$text = trim(Request::scalarString($item));
+					if ($text !== '') {
+						$messages[] = $text;
+					}
+				}
+				if ($messages !== []) {
+					$normalized[$key] = $messages;
+				}
+			}
+		}
+
+		return $normalized;
+	}
+
+	/**
 	 * Extract field-keyed validation errors from a ProcessWire InputfieldWrapper form.
 	 *
 	 * @return array<string, string>
