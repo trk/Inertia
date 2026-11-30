@@ -1964,27 +1964,32 @@ it('sanitizes dangerous navigation URI schemes, enforces Page::viewable(false) R
 		}
 	}
 
-	$sessionlessReq = new class extends \Totoglu\Inertia\Request {
-		public function wire($name = '', $value = null, $lock = false)
-		{
-			if ($name === '') {
-				return (object) [
-					'config' => (object) ['protectCSRF' => true, 'demo' => false],
-					'session' => null,
-					'input' => null,
-				];
+	$prevProtectCsrf = $wire->config->protectCSRF;
+	$prevTokenName = $wire->session->CSRF->getTokenName();
+	$prevPostCsrf = $prevTokenName !== '' ? $wire->input->post($prevTokenName) : null;
+	$touchedTokenNames = $prevTokenName !== '' ? [$prevTokenName] : [];
+	try {
+		$wire->config->protectCSRF = true;
+		$wire->session->CSRF->resetToken();
+		$invalidCsrfReq = new \Totoglu\Inertia\Request();
+		$wire->wire($invalidCsrfReq);
+		$invalidCsrfReq->fake(['X-CSRF-TOKEN' => 'invalid-csrf-token'], 'POST');
+		$touchedTokenNames[] = $wire->session->CSRF->getTokenName();
+		expect(fn () => $invalidCsrfReq->validateCsrf(true))->toThrow(\ProcessWire\WirePermissionException::class)
+			->and($invalidCsrfReq->validateCsrf(false))->toBeFalse();
+		$touchedTokenNames[] = $wire->session->CSRF->getTokenName();
+	} finally {
+		$wire->config->protectCSRF = $prevProtectCsrf;
+		foreach (array_unique(array_filter($touchedTokenNames, static fn (string $name): bool => $name !== '')) as $tokenName) {
+			if ($tokenName === $prevTokenName && $prevPostCsrf !== null) {
+				$wire->input->post->set($tokenName, $prevPostCsrf);
+				$_POST[$tokenName] = $prevPostCsrf;
+			} else {
+				$wire->input->post->remove($tokenName);
+				unset($_POST[$tokenName]);
 			}
-
-			return parent::wire($name, $value, $lock);
 		}
-
-		public function _($text): string
-		{
-			return (string) $text;
-		}
-	};
-	expect(fn () => $sessionlessReq->validateCsrf(true))->toThrow(\ProcessWire\WirePermissionException::class)
-		->and($sessionlessReq->validateCsrf(false))->toBeFalse();
+	}
 
 	$island = new class extends \Totoglu\Inertia\MarkupInertia {
 		public function inertiaViewData(array $pageObject = []): array
@@ -5114,6 +5119,352 @@ PHP);
 		foreach ([$tmpDir . '/providers', $tmpDir . '/custom_classes', $tmpDir . '/partials', $tmpDir] as $d) {
 			if (is_dir($d)) {
 				rmdir($d);
+			}
+		}
+		$inertia->resetState();
+	}
+});
+
+it('invalidates OnceProp WireCache on Templates::saved and Fields::saved in non-debug mode, blocks WireMail serialization, rejects subfolder dot-dot redirects, and matches withoutSsr() URLs case-insensitively', function (): void {
+	$wire = wire();
+	$config = $wire->config;
+	$cache = $wire->cache;
+	$inertia = inertia();
+
+	$prevDebug = (bool) $config->debug;
+	$prevRootUrl = (string) ($config->urls->get('root') ?: '/');
+	$prevHttpHost = (string) $config->httpHost;
+	$prevHttpHosts = $config->httpHosts;
+	$sentinelKey = 'p999999:l0:guest:audit_schema_test';
+
+	try {
+		// 1. Templates::saved and Fields::saved clear inertia-once WireCache even when $config->debug is false
+		$config->debug = false;
+		$cache->saveFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey, ['__inertia_once' => true, 'value' => 'stale'], 300);
+		expect($cache->getFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey))->toBeArray();
+
+		$homeTpl = $wire->templates->get('home');
+		expect($homeTpl)->toBeInstanceOf(\ProcessWire\Template::class);
+		$wire->templates->saved($homeTpl);
+		expect($cache->getFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey))->toBeNull();
+
+		$cache->saveFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey, ['__inertia_once' => true, 'value' => 'stale-field'], 300);
+		$titleField = $wire->fields->get('title');
+		expect($titleField)->toBeInstanceOf(\ProcessWire\Field::class);
+		$wire->fields->saved($titleField);
+		expect($cache->getFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey))->toBeNull();
+
+		// 2. PropResolver blocks WireMail (WireData) from leaking email headers/body/tokens into client JSON
+		$mail = $wire->mail->new();
+		$mail->to('secret@example.com');
+		$mail->from('noreply@example.com');
+		$mail->subject('Password Reset');
+		$mail->body('reset-token-secret-123');
+		expect($inertia->resolver->resolveValue($mail))->toBeNull();
+
+		// 3. Subfolder dot-dot and percent-encoded dot-dot path traversal are rejected in redirect() and back()
+		$config->urls->set('root', '/app/');
+		$config->httpHost = 'example.com';
+		$config->httpHosts = ['example.com'];
+
+		$inertia->resetState();
+		$inertia->request->fake(['X-Inertia' => 'true'], 'GET');
+		$relTraversal = $inertia->redirect('/app/../other/phish');
+		expect($relTraversal->getHeader('X-Inertia-Redirect'))->toBe('/app/');
+
+		$inertia->resetState();
+		$inertia->request->fake(['X-Inertia' => 'true'], 'GET');
+		$encodedTraversal = $inertia->redirect('/app/%2e%2e/other/phish');
+		expect($encodedTraversal->getHeader('X-Inertia-Redirect'))->toBe('/app/');
+
+		$inertia->resetState();
+		$inertia->request->fake(['Referer' => 'https://example.com/app/../other/phish'], 'POST');
+		$absTraversal = $inertia->back('/app/dashboard');
+		expect($absTraversal->getHeader('Location'))->toBe('/app/dashboard');
+
+		$inertia->resetState();
+		$inertia->request->fake(['X-Inertia' => 'true'], 'GET');
+		$validSubfolder = $inertia->redirect('/app/dashboard');
+		expect($validSubfolder->getHeader('X-Inertia-Redirect'))->toBe('/app/dashboard');
+
+		// 4. withoutSsr() matches URL segments case-insensitively
+		$config->urls->set('root', $prevRootUrl);
+		$inertia->resetState();
+		$ssrCalls = 0;
+		$inertia->setSsrGateway(new class($ssrCalls) implements \Totoglu\Inertia\Contracts\SsrGatewayInterface {
+			public function __construct(private int &$calls)
+			{
+			}
+
+			public function dispatch(array $pageObject): ?\Totoglu\Inertia\Ssr\SsrResponse
+			{
+				$this->calls++;
+
+				return new \Totoglu\Inertia\Ssr\SsrResponse([], '<div id="app">SSR</div>');
+			}
+		});
+		$inertia->withoutSsr(['/account/settings*']);
+		$html = $inertia->app([
+			'component' => 'Account/Settings',
+			'props' => ['ok' => true],
+			'url' => '/account/Settings/Security',
+			'version' => '1',
+		]);
+		expect($ssrCalls)->toBe(0)
+			->and($html)->not->toContain('>SSR<');
+	} finally {
+		$config->debug = $prevDebug;
+		$config->urls->set('root', $prevRootUrl);
+		$config->httpHost = $prevHttpHost;
+		$config->httpHosts = $prevHttpHosts;
+		$cache->deleteFor(PropResolver::ONCE_CACHE_NAMESPACE, $sentinelKey);
+		$inertia->resetState();
+	}
+});
+
+it('supports Precognition live validation, useHttp JSON/validationErrors helpers, SSR healthcheck/shutdown/CLI, and AssertableInertia fluent assertions', function (): void {
+	$wire = wire();
+	$config = $wire->config;
+	$inertia = inertia();
+	$prevDemo = (bool) $config->demo;
+	$prevProtectCsrf = $config->protectCSRF;
+
+	$tmpBundle = rtrim((string) $config->paths->cache, '/\\') . '/inertia_test_ssr_' . substr(md5(uniqid('', true)), 0, 6) . '.mjs';
+	$tmpSymlink = rtrim((string) $config->paths->cache, '/\\') . '/inertia_test_ssr_link_' . substr(md5(uniqid('', true)), 0, 6) . '.mjs';
+	$tmpOutOfSite = rtrim(sys_get_temp_dir(), '/\\') . '/inertia_outside_' . substr(md5(uniqid('', true)), 0, 6) . '.mjs';
+
+	try {
+		// 1. Precognition protocol & security guards
+		$config->demo = false;
+		$config->protectCSRF = true;
+		$csrfToken = (string) $wire->session->CSRF->getTokenValue();
+
+		$inertia->resetState();
+		$inertia->request->fake([], 'POST');
+		expect($inertia->request->isPrecognitive())->toBeFalse()
+			->and($inertia->precognition(static fn (): array => ['email' => 'Invalid']))->toBeNull();
+
+		// Unsafe keys are stripped from Precognition-Validate-Only
+		$inertia->resetState();
+		$inertia->request->fake([
+			'Precognition' => 'true',
+			'Precognition-Validate-Only' => 'email, __proto__, GLOBALS, name',
+			'X-CSRF-TOKEN' => $csrfToken,
+		], 'POST');
+		expect($inertia->request->isPrecognitive())->toBeTrue()
+			->and($inertia->request->precognitiveOnly())->toBe(['email', 'name']);
+
+		// Missing/invalid CSRF on mutating Precognition request fails closed with 403
+		$inertia->resetState();
+		$inertia->request->fake([
+			'Precognition' => 'true',
+			'X-CSRF-TOKEN' => 'invalid-token',
+		], 'POST');
+		$csrfFailBody = $inertia->precognition(static fn (): array => []);
+		expect($csrfFailBody)->toBeString()
+			->and($inertia->response->getStatusCode())->toBe(403)
+			->and($inertia->response->getHeader('Precognition'))->toBe('true')
+			->and($inertia->response->getHeader('Vary'))->toContain('Precognition');
+
+		// Refresh token after resetToken() triggered by invalid CSRF check
+		$csrfToken = (string) $wire->session->CSRF->getTokenValue();
+
+		// Passing Precognition returns 204 + Precognition-Success: true
+		$inertia->resetState();
+		$inertia->request->fake([
+			'Precognition' => 'true',
+			'Precognition-Validate-Only' => 'email',
+			'X-CSRF-TOKEN' => $csrfToken,
+		], 'POST');
+		$precogPass = $inertia->precognition(static fn (): array => ['password' => 'Too short']);
+		expect($precogPass)->toBe('')
+			->and($inertia->response->getStatusCode())->toBe(204)
+			->and($inertia->response->getHeader('Precognition'))->toBe('true')
+			->and($inertia->response->getHeader('Precognition-Success'))->toBe('true')
+			->and($inertia->response->getHeader('Cache-Control'))->toBe('no-store, private');
+
+		// Failing Precognition returns 422 JSON with field => list<string>
+		$inertia->resetState();
+		$inertia->request->fake([
+			'Precognition' => 'true',
+			'Precognition-Validate-Only' => 'email',
+			'X-CSRF-TOKEN' => $csrfToken,
+		], 'POST');
+		$precogFail = $inertia->precognition(static fn (): array => [
+			'email' => 'Invalid email.',
+			'password' => 'Too short.',
+		]);
+		$decodedFail = json_decode((string) $precogFail, true, 16, JSON_THROW_ON_ERROR);
+		expect($inertia->response->getStatusCode())->toBe(422)
+			->and($inertia->response->getHeader('Precognition'))->toBe('true')
+			->and($decodedFail['message'])->toBe('Invalid email.')
+			->and($decodedFail['errors'])->toBe(['email' => ['Invalid email.']]);
+
+		// InputfieldWrapper error normalization in validationErrors()
+		$formWrapper = new \ProcessWire\InputfieldWrapper();
+		$wire->wire($formWrapper);
+		/** @var \ProcessWire\InputfieldText $emailField */
+		$emailField = $wire->modules->get('InputfieldText');
+		$emailField->attr('name', 'contact_email');
+		$emailField->error('Email is required.');
+		$formWrapper->add($emailField);
+		$inertia->resetState();
+		$valJson = $inertia->validationErrors($formWrapper);
+		$valDecoded = json_decode($valJson, true, 16, JSON_THROW_ON_ERROR);
+		expect($inertia->response->getStatusCode())->toBe(422)
+			->and($valDecoded['errors'])->toBe(['contact_email' => ['Email is required.']]);
+
+		// Demo mode blocks mutating Precognition with 403
+		$config->demo = true;
+		$inertia->resetState();
+		$inertia->request->fake([
+			'Precognition' => 'true',
+			'X-CSRF-TOKEN' => $csrfToken,
+		], 'POST');
+		$demoPrecog = $inertia->precognition(static fn (): array => []);
+		expect($demoPrecog)->toBeString()
+			->and($inertia->response->getStatusCode())->toBe(403);
+		$config->demo = false;
+
+		// 2. Inertia::json() resolves safe ProcessWire objects and strips sensitive ones
+		$inertia->resetState();
+		$mailObj = $wire->mail->new()->to('hidden@example.com')->body('secret');
+		$jsonOut = $inertia->json([
+			'ok' => true,
+			'config' => $config,
+			'mail' => $mailObj,
+		], 201, ['X-Custom' => "ok\r\nInjected: bad"]);
+		$jsonDecoded = json_decode($jsonOut, true, 16, JSON_THROW_ON_ERROR);
+		expect($inertia->response->getStatusCode())->toBe(201)
+			->and($inertia->response->getHeader('Content-Type'))->toBe('application/json; charset=utf-8')
+			->and($inertia->response->getHeader('X-Custom'))->toBe('okInjected: bad')
+			->and($jsonDecoded['ok'])->toBeTrue()
+			->and($jsonDecoded['config'])->toBeNull()
+			->and($jsonDecoded['mail'])->toBeNull();
+
+		// 3. HttpGateway::endpointUrl(), checkHealth(), shutdown() & InertiaSsrCommand
+		expect(HttpGateway::endpointUrl('http://127.0.0.1:13714/render', 'health'))->toBe('http://127.0.0.1:13714/health')
+			->and(HttpGateway::endpointUrl('http://127.0.0.1:13714', 'shutdown'))->toBe('http://127.0.0.1:13714/shutdown');
+
+		$seenUrls = [];
+		$okGateway = new HttpGateway(
+			'http://127.0.0.1:13714/render',
+			1.0,
+			true,
+			static function (string $url) use (&$seenUrls): array {
+				$seenUrls[] = $url;
+
+				return ['status' => 200, 'body' => '{"status":"ok"}', 'abortedBySize' => false];
+			}
+		);
+		$wire->wire($okGateway);
+		$healthOk = $okGateway->checkHealth();
+		$shutdownOk = $okGateway->shutdown();
+		expect($healthOk['ok'])->toBeTrue()
+			->and($healthOk['status'])->toBe(200)
+			->and($shutdownOk['ok'])->toBeTrue()
+			->and($seenUrls)->toBe(['http://127.0.0.1:13714/health', 'http://127.0.0.1:13714/shutdown']);
+
+		$unsafeGateway = new HttpGateway('http://169.254.169.254/render', 1.0, true);
+		$wire->wire($unsafeGateway);
+		expect($unsafeGateway->checkHealth()['ok'])->toBeFalse()
+			->and($unsafeGateway->shutdown()['ok'])->toBeFalse();
+
+		$wire->files->filePutContents($tmpBundle, "console.log('ssr');\n");
+		$wire->files->filePutContents($tmpOutOfSite, "console.log('outside');\n");
+		@symlink($tmpOutOfSite, $tmpSymlink);
+
+		$ssrCmd = new \Totoglu\Inertia\Commands\InertiaSsrCommand();
+
+		$startDryTester = new CommandTester($ssrCmd);
+		$startDryExit = $startDryTester->execute([
+			'action' => 'start',
+			'--runtime' => 'node',
+			'--bundle' => $tmpBundle,
+			'--dry-run' => true,
+			'--json' => true,
+		]);
+		$startDryJson = json_decode($startDryTester->getDisplay(), true, 16, JSON_THROW_ON_ERROR);
+		expect($startDryExit)->toBe(0)
+			->and($startDryJson['ok'])->toBeTrue()
+			->and($startDryJson['data']['status'])->toBe('would_start');
+
+		$badRuntimeTester = new CommandTester($ssrCmd);
+		expect($badRuntimeTester->execute(['action' => 'start', '--runtime' => 'bash', '--bundle' => $tmpBundle, '--dry-run' => true, '--json' => true]))->toBe(1)
+			->and(json_decode($badRuntimeTester->getDisplay(), true)['error']['code'] ?? null)->toBe('INVALID_RUNTIME');
+
+		$outsideBundleTester = new CommandTester($ssrCmd);
+		expect($outsideBundleTester->execute(['action' => 'start', '--bundle' => $tmpOutOfSite, '--dry-run' => true, '--json' => true]))->toBe(1)
+			->and(json_decode($outsideBundleTester->getDisplay(), true)['error']['code'] ?? null)->toBe('INVALID_BUNDLE');
+
+		$symlinkBundleTester = new CommandTester($ssrCmd);
+		expect($symlinkBundleTester->execute(['action' => 'start', '--bundle' => $tmpSymlink, '--dry-run' => true, '--json' => true]))->toBe(1)
+			->and(json_decode($symlinkBundleTester->getDisplay(), true)['error']['code'] ?? null)->toBe('INVALID_BUNDLE');
+
+		$stopNoForceTester = new CommandTester($ssrCmd);
+		expect($stopNoForceTester->execute(['action' => 'stop', '--json' => true]))->toBe(1)
+			->and(json_decode($stopNoForceTester->getDisplay(), true)['error']['code'] ?? null)->toBe('CONFIRMATION_REQUIRED');
+
+		$stopDryTester = new CommandTester($ssrCmd);
+		expect($stopDryTester->execute(['action' => 'stop', '--dry-run' => true, '--json' => true]))->toBe(0)
+			->and(json_decode($stopDryTester->getDisplay(), true)['data']['status'] ?? null)->toBe('would_stop');
+
+		$config->demo = true;
+		$demoStartTester = new CommandTester($ssrCmd);
+		expect($demoStartTester->execute(['action' => 'start', '--bundle' => $tmpBundle, '--dry-run' => true, '--json' => true]))->toBe(1)
+			->and(json_decode($demoStartTester->getDisplay(), true)['error']['code'] ?? null)->toBe('DEMO_MODE');
+		$config->demo = false;
+
+		// 4. AssertableInertia fluent testing helper (fromResponse, fromJson, fromHtml, assert)
+		$inertia->resetState();
+		$inertia->version('v3-test');
+		$inertia->share('appName', 'ProcessWire');
+		$inertia->flash('notice', 'Saved!');
+		$pageRes = $inertia->render('Posts/Show', [
+			'post' => ['id' => 42, 'title' => 'Hello v3', 'tags' => ['php', 'inertia']],
+			'stats' => $inertia->defer(static fn (): array => ['views' => 100], 'sidebar'),
+			'menus' => $inertia->once(static fn (): array => ['main'])->as('site_menus'),
+			'feed' => $inertia->scroll(['data' => [['id' => 1]]]),
+		])->url('/posts/hello-v3')->encryptHistory()->preserveFragment();
+
+		$pageRes->assert(function (\Totoglu\Inertia\Testing\AssertableInertia $page): void {
+			$page->component('Posts/Show')
+				->url('/posts/hello-v3')
+				->version('v3-test')
+				->hasShared('appName')
+				->hasFlash('notice', 'Saved!')
+				->hasNoErrors()
+				->hasDeferred('stats', 'sidebar')
+				->hasOnce('site_menus')
+				->hasScroll('feed')
+				->encryptsHistory(true)
+				->preservesFragment(true)
+				->has('post', function (\Totoglu\Inertia\Testing\AssertableInertia $post): void {
+					$post->where('id', 42)
+						->whereType('title', 'string')
+						->has('tags', 2)
+						->missing('secret')
+						->etc();
+				});
+		});
+
+		\Totoglu\Inertia\Testing\AssertableInertia::fromJson($pageRes->toJson())
+			->component('Posts/Show')
+			->where('post.title', static fn (mixed $v): bool => is_string($v) && str_contains($v, 'v3'));
+
+		$htmlShell = $inertia->app($pageRes);
+		\Totoglu\Inertia\Testing\AssertableInertia::fromHtml($htmlShell)
+			->component('Posts/Show')
+			->where('post.id', 42);
+
+		expect(static fn () => $pageRes->assert()->component('Wrong/Component'))
+			->toThrow(\AssertionError::class);
+	} finally {
+		$config->demo = $prevDemo;
+		$config->protectCSRF = $prevProtectCsrf;
+		foreach ([$tmpSymlink, $tmpBundle, $tmpOutOfSite] as $tmpFile) {
+			if (is_link($tmpFile) || is_file($tmpFile)) {
+				@unlink($tmpFile);
 			}
 		}
 		$inertia->resetState();
