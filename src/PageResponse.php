@@ -12,6 +12,7 @@ use ProcessWire\Wire;
 use Stringable;
 use Throwable;
 use Totoglu\Inertia\Support\PropResolver;
+use Totoglu\Inertia\Testing\AssertableInertia;
 
 /**
  * Pending Inertia response returned by `$inertia->render()` or `inertia()`.
@@ -295,6 +296,21 @@ class PageResponse extends Wire implements JsonSerializable, Stringable
 	public function toOutput(): string
 	{
 		return $this->module->renderPageResponse($this);
+	}
+
+	/**
+	 * Build an `AssertableInertia` inspector for fluent Pest/PHPUnit assertions on this response.
+	 *
+	 * @param callable(AssertableInertia): void|null $callback
+	 */
+	public function assert(?callable $callback = null): AssertableInertia
+	{
+		$assertable = AssertableInertia::fromResponse($this);
+		if ($callback !== null) {
+			$callback($assertable);
+		}
+
+		return $assertable;
 	}
 
 	/**
