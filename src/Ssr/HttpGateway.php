@@ -40,6 +40,25 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 		return $trimmed !== '' ? $trimmed : 'http://127.0.0.1:13714/render';
 	}
 
+	/**
+	 * Derive a sibling SSR server endpoint URL (such as `health` or `shutdown`) from a configured render URL.
+	 */
+	public static function endpointUrl(string $url, string $endpoint): string
+	{
+		$normalized = self::normalizeUrl($url);
+		$base = str_ends_with($normalized, '/render')
+			? substr($normalized, 0, -7)
+			: rtrim($normalized, '/');
+		$cleanEndpoint = ltrim(trim($endpoint), '/');
+
+		return $cleanEndpoint !== '' ? $base . '/' . $cleanEndpoint : $base;
+	}
+
+	public function getUrl(): string
+	{
+		return $this->url;
+	}
+
 	public function setUrl(string $url): self
 	{
 		$this->url = self::normalizeUrl($url);
@@ -147,11 +166,80 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 	}
 
 	/**
+	 * Probe the SSR server `/health` endpoint using the same SSRF loopback/allowlist and IP-pinning guards.
+	 *
+	 * @return array{ok: bool, url: string, status: int|null, error: string|null}
+	 */
+	public function checkHealth(): array
+	{
+		return $this->probeEndpoint('health', 'GET', null);
+	}
+
+	/**
+	 * Request a graceful shutdown via the SSR server `/shutdown` endpoint using strict SSRF and IP-pinning guards.
+	 *
+	 * @return array{ok: bool, url: string, status: int|null, error: string|null}
+	 */
+	public function shutdown(): array
+	{
+		return $this->probeEndpoint('shutdown', 'POST', '{}');
+	}
+
+	/**
+	 * @return array{ok: bool, url: string, status: int|null, error: string|null}
+	 */
+	private function probeEndpoint(string $endpoint, string $method, ?string $jsonBody): array
+	{
+		$endpointUrl = self::endpointUrl($this->url, $endpoint);
+		$target = $this->resolveSafeTarget($endpointUrl);
+		if ($target === null) {
+			return [
+				'ok' => false,
+				'url' => $endpointUrl,
+				'status' => null,
+				'error' => 'Unsafe or disallowed SSR server URL.',
+			];
+		}
+
+		try {
+			$result = $this->transport !== null
+				? $this->executeCustomTransport($this->transport, $jsonBody ?? '', $target['pinnedIp'], $endpointUrl)
+				: $this->executeCurlRequest($endpointUrl, $method, $jsonBody, $target);
+
+			if ($result === null) {
+				return [
+					'ok' => false,
+					'url' => $endpointUrl,
+					'status' => null,
+					'error' => 'SSR server unreachable.',
+				];
+			}
+
+			$status = $result['status'];
+			$ok = $status >= 200 && $status < 300;
+
+			return [
+				'ok' => $ok,
+				'url' => $endpointUrl,
+				'status' => $status,
+				'error' => $ok ? null : "SSR server returned HTTP {$status}.",
+			];
+		} catch (Throwable $e) {
+			return [
+				'ok' => false,
+				'url' => $endpointUrl,
+				'status' => null,
+				'error' => $e->getMessage(),
+			];
+		}
+	}
+
+	/**
 	 * @return array{status: int, body: string, abortedBySize: bool}|null
 	 */
-	private function executeCustomTransport(Closure $transport, string $json, string $pinnedIp): ?array
+	private function executeCustomTransport(Closure $transport, string $json, string $pinnedIp, ?string $requestUrl = null): ?array
 	{
-		$response = $transport($this->url, $json, $this->timeoutSeconds, $pinnedIp);
+		$response = $transport($requestUrl ?? $this->url, $json, $this->timeoutSeconds, $pinnedIp);
 		if (is_string($response)) {
 			return [
 				'status' => 200,
@@ -181,7 +269,16 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 	 */
 	private function executeCurlTransport(string $json, array $target): ?array
 	{
-		$ch = curl_init($this->url);
+		return $this->executeCurlRequest($this->url, 'POST', $json, $target);
+	}
+
+	/**
+	 * @param array{scheme: string, resolveHost: string, port: int, pinnedIp: string, isIpLiteral: bool} $target
+	 * @return array{status: int, body: string, abortedBySize: bool}|null
+	 */
+	private function executeCurlRequest(string $requestUrl, string $method, ?string $json, array $target): ?array
+	{
+		$ch = curl_init($requestUrl);
 		if ($ch === false) {
 			return null;
 		}
@@ -190,16 +287,17 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 		$connectTimeoutMs = min($timeoutMs, 2000);
 		$buffer = '';
 		$abortedBySize = false;
+		$isPost = strtoupper($method) === 'POST';
+		$headers = ['Accept: application/json'];
+		if ($isPost) {
+			$payload = $json ?? '';
+			$headers[] = 'Content-Type: application/json';
+			$headers[] = 'Content-Length: ' . strlen($payload);
+			$headers[] = 'Expect:';
+		}
 
 		$options = [
-			CURLOPT_POST => true,
-			CURLOPT_POSTFIELDS => $json,
-			CURLOPT_HTTPHEADER => [
-				'Content-Type: application/json',
-				'Accept: application/json',
-				'Content-Length: ' . strlen($json),
-				'Expect:',
-			],
+			CURLOPT_HTTPHEADER => $headers,
 			CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_REDIR_PROTOCOLS => 0,
 			CURLOPT_FOLLOWLOCATION => false,
@@ -219,6 +317,13 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 				return $chunkLength;
 			},
 		];
+
+		if ($isPost) {
+			$options[CURLOPT_POST] = true;
+			$options[CURLOPT_POSTFIELDS] = $json ?? '';
+		} else {
+			$options[CURLOPT_HTTPGET] = true;
+		}
 
 		if (!$target['isIpLiteral']) {
 			$formattedIp = str_contains($target['pinnedIp'], ':')

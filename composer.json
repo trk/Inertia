@@ -33,8 +33,9 @@
 	"extra": {
 		"processwire-console": {
 			"commands": [
-				"Totoglu\\Inertia\\Commands\\InertiaTypesCommand",
-				"Totoglu\\Inertia\\Commands\\InertiaInstallCommand"
+				"Totoglu\\Inertia\\Commands\\InertiaInstallCommand",
+				"Totoglu\\Inertia\\Commands\\InertiaSsrCommand",
+				"Totoglu\\Inertia\\Commands\\InertiaTypesCommand"
 			]
 		}
 	},
