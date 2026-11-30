@@ -90,7 +90,7 @@ class DefaultPage extends Page
 		$languages = $wire->languages;
 		$user = $wire->user;
 
-		if ($languages instanceof Languages && $user instanceof User && $user->language instanceof Language) {
+		if ($languages instanceof Languages && $user->language instanceof Language) {
 			$code = trim((string) $user->language->name);
 			if ($code !== '' && $code !== 'default') {
 				return $code;
@@ -324,7 +324,9 @@ When building a module that depends on `Inertia` (`'requires' => [..., 'Inertia'
 ## 6. Forms, Validation, Flash, Redirects & Guardrails
 
 - **CSRF & JSON Sync:** `application/json` bodies populate `$input->post` automatically; validate CSRF via `$inertia->request->validateCsrf(true)`.
+- **Precognition & `useHttp()` JSON:** Handle live-validation probes (`Precognition: true` / `Precognition-Validate-Only`) via `$inertia->precognition($validator)` (returns `null` on normal visits, `204` + `Precognition-Success: true` on valid probes, or `422` JSON on errors, with CSRF and demo-mode enforcement). Use `$inertia->json($data, $status)` and `$inertia->validationErrors($errors)` for `useHttp()` endpoints.
 - **Errors, Flash & Redirects:** Use `$inertia->backWithErrors($errors, $bag, $fallbackUrl, true)` for validation failures, `$inertia->flash($key, $value)` for top-level `page.flash`, `$inertia->redirect($url)` for internal `409 X-Inertia-Redirect` / `303 See Other` redirects, and `$inertia->location($url)` for external `409 X-Inertia-Location` redirects.
+- **SSR CLI & Testing Assertions:** Manage the SSR daemon with `php vendor/bin/wire inertia:ssr status|start|stop --json` (and `HttpGateway::checkHealth()` / `shutdown()`). In Pest/PHPUnit tests, assert responses fluently via `$pageResponse->assert()` or `Totoglu\Inertia\Testing\AssertableInertia::fromHtml()` / `fromJson()`.
 - **Demo Mode (`$config->demo = true`):** Automatically blocks `POST`, `PUT`, `PATCH`, and `DELETE` requests, purges request globals, and downgrades `$inertia->request->method()` to `'GET'`.
 
 | Mistake to Avoid | Required Pattern |

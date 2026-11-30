@@ -554,6 +554,47 @@ $wire->addHook('/contact/submit', function (HookEvent $e): mixed {
 });
 ```
 
+#### Precognition Live Validation, `useHttp()` JSON Responses & Testing Assertions
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace ProcessWire;
+
+use Totoglu\Inertia\Request;
+
+$wire->addHook('/api/profile/validate', function (HookEvent $e): string {
+	$inertia = inertia();
+	$sanitizer = $e->wire()->sanitizer;
+
+	$precog = $inertia->precognition(function (Request $req) use ($sanitizer): array {
+		$errors = [];
+		if ($sanitizer->email((string) $req->input('email')) === '') {
+			$errors['email'] = 'Please enter a valid email address.';
+		}
+
+		return $errors;
+	});
+	if ($precog !== null) {
+		return $precog;
+	}
+
+	return $inertia->json(['ok' => true, 'user' => $e->wire()->user]);
+});
+```
+
+In Pest or PHPUnit tests, use `PageResponse::assert()` or `Totoglu\Inertia\Testing\AssertableInertia::fromHtml()` / `fromJson()`:
+
+```php
+$page->inertiaRender('Articles/Show', ['article' => $article])
+	->assert()
+	->component('Articles/Show')
+	->has('article', fn($a) => $a->where('id', $article->id)->whereType('title', 'string'))
+	->hasNoErrors();
+```
+
 ---
 
 ## Configuration
@@ -610,6 +651,7 @@ $wire->addHookAfter('Inertia::registerProviders', function (HookEvent $event): v
 | Command | Options | Description |
 |---|---|---|
 | `php vendor/bin/wire inertia:install` | `--stack=vue\|react\|svelte`, `--template=<name>`, `--dry-run`, `--force`, `--json` | Publishes `_inertia.php`, `assets/js/inertia.ts`, starter component, Custom Page Class, template controller, and `inertia.d.ts`. |
+| `php vendor/bin/wire inertia:ssr` | `status\|start\|stop`, `--runtime=node\|bun`, `--bundle=<path>`, `--url=<url>`, `--dry-run`, `--force`, `--json` | Checks SSR `/health`, starts a site-confined SSR bundle, or requests graceful `/shutdown`. |
 | `php vendor/bin/wire inertia:types` | `--template=<name>`, `--output=<path>`, `--ts-only`, `--php-only`, `--controllers`, `--dry-run`, `--force`, `--json` | Generates `site/classes/*Page.php` and `site/templates/assets/js/types/inertia.d.ts` from enabled templates and registered DataProviders. |
 
 ---
