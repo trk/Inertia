@@ -173,8 +173,7 @@ final class TypeGenerator extends Wire
 					continue;
 				}
 				if ($allowUncreatedTemplates) {
-					$placeholder = new Template();
-					$this->wire($placeholder);
+					$placeholder = $this->wire(new Template());
 					$placeholder->name = $name;
 					$seen[$name] = true;
 					$result[] = $placeholder;

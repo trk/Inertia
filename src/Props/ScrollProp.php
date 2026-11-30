@@ -230,10 +230,6 @@ final class ScrollProp implements PropInterface
 		}
 
 		$input = $request->wireInput();
-		if ($input === null) {
-			return PropResolver::invokeCallback($this->value, $request);
-		}
-
 		$previousPageNum = (int) $input->pageNum();
 		$input->setPageNum($requestedPage);
 

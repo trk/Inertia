@@ -33,15 +33,15 @@ final class InertiaTracyPanel extends Wire implements IBarPanel
 			$data = (array) ($this->provider)();
 			$component = Request::scalarString($data['component'] ?? '');
 			if ($component !== '') {
-				$badge = sprintf(' <small style="opacity:0.85;">(%s)</small>', self::escapeHtml($component));
+				$badge = sprintf(' <small style="opacity:0.85;">(%s)</small>', $this->escapeHtml($component));
 			}
 		} catch (Throwable $e) {
-			$badge = sprintf(' <small title="%s">(!)</small>', self::escapeHtml($e->getMessage()));
+			$badge = sprintf(' <small title="%s">(!)</small>', $this->escapeHtml($e->getMessage()));
 		}
 
 		$title = $this->_('Inertia.js v3 Protocol');
 
-		return '<span title="' . self::escapeHtml($title) . '">Inertia' . $badge . '</span>';
+		return '<span title="' . $this->escapeHtml($title) . '">Inertia' . $badge . '</span>';
 	}
 
 	public function getPanel(): string
@@ -58,17 +58,17 @@ final class InertiaTracyPanel extends Wire implements IBarPanel
 			if (is_array($v) || is_object($v)) {
 				$encoded = json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
 				$cell = '<pre style="margin:0; max-height:240px; overflow:auto; font-size:11px;">'
-					. self::escapeHtml(is_string($encoded) ? $encoded : '')
+					. $this->escapeHtml(is_string($encoded) ? $encoded : '')
 					. '</pre>';
 			} elseif (is_bool($v)) {
 				$cell = $v ? 'true' : 'false';
 			} else {
-				$cell = self::escapeHtml(Request::scalarString($v));
+				$cell = $this->escapeHtml(Request::scalarString($v));
 			}
 
 			$rows .= sprintf(
 				'<tr><th style="text-align:left; padding:4px 8px; white-space:nowrap; vertical-align:top;">%s</th><td style="padding:4px 8px;">%s</td></tr>',
-				self::escapeHtml((string) $k),
+				$this->escapeHtml((string) $k),
 				$cell
 			);
 		}
@@ -76,8 +76,8 @@ final class InertiaTracyPanel extends Wire implements IBarPanel
 		return '<div class="tracy-inner"><h1>Inertia.js v3</h1><table>' . $rows . '</table></div>';
 	}
 
-	private static function escapeHtml(string $value): string
+	private function escapeHtml(string $value): string
 	{
-		return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		return $this->wire()->sanitizer->entities($value, ENT_QUOTES | ENT_SUBSTITUTE);
 	}
 }

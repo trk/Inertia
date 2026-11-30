@@ -167,7 +167,7 @@ final class RootViewRenderer extends Wire
 		$combinedHead = implode("\n\t", $headParts);
 
 		if (preg_match('/<title\b/i', $combinedHead) !== 1) {
-			$targetHasTitle = is_file($targetFile) && preg_match('/<title\b/i', (string) file_get_contents($targetFile)) === 1;
+			$targetHasTitle = is_file($targetFile) && preg_match('/<title\b/i', (string) $files->fileGetContents($targetFile)) === 1;
 			if (!$targetHasTitle) {
 				$props = isset($pageObject['props']) && is_array($pageObject['props']) ? $pageObject['props'] : [];
 				$pageProp = isset($props['page']) && is_array($props['page']) ? $props['page'] : [];

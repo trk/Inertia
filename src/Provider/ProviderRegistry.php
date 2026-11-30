@@ -611,7 +611,7 @@ TS,
 	 */
 	private function resolveClassesFromFile(string $filePath): array
 	{
-		$source = (string) file_get_contents($filePath);
+		$source = (string) $this->wire()->files->fileGetContents($filePath);
 		if ($source === '') {
 			return [];
 		}

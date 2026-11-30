@@ -26,7 +26,7 @@ final class InertiaInstallCommand extends Command
 
 	private function wire(): ProcessWire
 	{
-		return Inertia::instance()->wire();
+		return \ProcessWire\wire();
 	}
 
 	protected function configure(): void
@@ -104,7 +104,7 @@ final class InertiaInstallCommand extends Command
 		$filesReport[] = $this->publishContent(
 			$typeGenerator,
 			$rootViewDest,
-			is_file($rootViewStub) ? (string) file_get_contents($rootViewStub) : '',
+			$wire->files->exists($rootViewStub, 'file') ? (string) $wire->files->fileGetContents($rootViewStub) : '',
 			$force,
 			'Root View (_inertia.php)',
 			$dryRun
@@ -257,7 +257,7 @@ final class InertiaInstallCommand extends Command
 	 */
 	private function patchViteConfig(TypeGenerator $typeGenerator, string $viteConfigPath, string $stack, bool $dryRun = false): array
 	{
-		$original = (string) file_get_contents($viteConfigPath);
+		$original = (string) $this->wire()->files->fileGetContents($viteConfigPath);
 		$updated = $original;
 
 		if (!str_contains($updated, 'assets/js/inertia.ts')) {

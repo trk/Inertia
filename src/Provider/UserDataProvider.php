@@ -58,7 +58,7 @@ class UserDataProvider extends Wire
 		}
 
 		$viewer = $this->wire()->user;
-		$isSelfOrAdmin = self::canViewPrivateUserData($user, $viewer instanceof User ? $viewer : null);
+		$isSelfOrAdmin = self::canViewPrivateUserData($user, $viewer);
 
 		$roles = [];
 		if ($isSelfOrAdmin) {

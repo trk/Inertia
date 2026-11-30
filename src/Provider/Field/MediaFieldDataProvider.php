@@ -197,7 +197,7 @@ TS,
 					return false;
 				}
 				$viewer = $file->wire()->user;
-				if (\Totoglu\Inertia\Provider\UserDataProvider::canViewPrivateUserData($ownerPage, $viewer instanceof User ? $viewer : null)) {
+				if (\Totoglu\Inertia\Provider\UserDataProvider::canViewPrivateUserData($ownerPage, $viewer)) {
 					return true;
 				}
 

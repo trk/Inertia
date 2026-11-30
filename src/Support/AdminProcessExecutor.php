@@ -12,7 +12,7 @@ use ProcessWire\Inertia;
 use ProcessWire\Page;
 use ProcessWire\Process;
 use ProcessWire\ProcessController;
-use ProcessWire\User;
+use ProcessWire\ProcessWire;
 use ProcessWire\Wire;
 use ProcessWire\Wire404Exception;
 use ProcessWire\WireCSRFException;
@@ -148,8 +148,7 @@ final class AdminProcessExecutor extends Wire
 				$content = Inertia::withoutEntityEncoding(static fn(): mixed => $controller->execute());
 			} catch (WireCSRFException $csrfEx) {
 				$adminUrl = Inertia::resolveAdminUrl($wire->config);
-				$activeUser = $wire->user;
-				if ($activeUser instanceof User && $activeUser->isGuest()) {
+				if ($this->isActiveUserGuest($wire)) {
 					if ($request->isInertia()) {
 						$this->module->location(rtrim($adminUrl, '/') . '/login/');
 						$response->applyHeaders();
@@ -185,8 +184,7 @@ final class AdminProcessExecutor extends Wire
 			} catch (WirePermissionException $permEx) {
 				if ($request->isInertia()) {
 					$adminUrl = Inertia::resolveAdminUrl($wire->config);
-					$activeUser = $wire->user;
-					if ($activeUser instanceof User && $activeUser->isGuest()) {
+					if ($this->isActiveUserGuest($wire)) {
 						$this->module->location(rtrim($adminUrl, '/') . '/login/');
 					} else {
 						if ($permEx->getMessage() !== '') {
@@ -258,5 +256,10 @@ final class AdminProcessExecutor extends Wire
 		}
 
 		return json_validate($trimmed);
+	}
+
+	private function isActiveUserGuest(ProcessWire $wire): bool
+	{
+		return $wire->user->isGuest();
 	}
 }

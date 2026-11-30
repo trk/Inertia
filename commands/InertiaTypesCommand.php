@@ -23,7 +23,7 @@ final class InertiaTypesCommand extends Command
 
 	private function wire(): ProcessWire
 	{
-		return Inertia::instance()->wire();
+		return \ProcessWire\wire();
 	}
 
 	protected function configure(): void

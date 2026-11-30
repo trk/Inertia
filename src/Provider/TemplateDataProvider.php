@@ -217,7 +217,7 @@ class TemplateDataProvider extends Wire
 
 			if ($hasAccessContext) {
 				$wire = $page->wire();
-				$userLang = $wire->languages !== null && $wire->user instanceof User
+				$userLang = $wire->languages !== null
 					? $wire->user->language
 					: null;
 				$checkLanguage = $userLang instanceof Language
