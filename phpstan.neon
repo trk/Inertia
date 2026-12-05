@@ -10,6 +10,7 @@ parameters:
 		- ../../../wire/modules/Fieldtype/FieldtypeOptions/SelectableOptionManager.php
 	paths:
 		- Inertia.module.php
+		- InertiaConfig.php
 		- functions.php
 		- src
 		- commands
