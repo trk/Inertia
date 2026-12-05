@@ -685,7 +685,7 @@ final class PropResolver extends Wire
 					}
 				}
 
-				// 2. InertiaSerializable contract, ProcessWire User/Page/Media objects (via ProviderRegistry), and JsonSerializable
+				// 2. InertiaSerializable contract, ProcessWire User/Page/Pagefile objects (via ProviderRegistry), and JsonSerializable
 				if ($value instanceof InertiaSerializable) {
 					$this->collectObjectViewData($value);
 
