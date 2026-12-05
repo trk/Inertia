@@ -1,0 +1,51 @@
+---
+title: Introduction
+description: Build modern React, Vue, or Svelte applications on top of ProcessWire templates, Custom Page Classes, and native sessions without maintaining a separate REST or GraphQL API.
+---
+
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
+import NextSteps from '../../../components/NextSteps.astro';
+
+**Inertia** (`trk/processwire-inertia`) is the server-driven Inertia.js v3 protocol adapter for ProcessWire 3. It lets you render React, Vue, or Svelte page components directly from ProcessWire templates and Custom Page Classes while keeping native ProcessWire routing, authentication, CSRF protection, selectors, and `$session` workflows intact.
+
+You can enable Inertia on selected templates alongside classic server-rendered ProcessWire templates (**Hybrid Mode**), or switch your entire frontend to a single-page application (**Full SPA Mode**) with a single setting.
+
+```mermaid
+flowchart LR
+    REQ["Browser Request"] --> PW["ProcessWire Router & Template"]
+    PW --> CLS["Custom Page Class (InteractWithInertia)"]
+    CLS --> PROV["3-Tier DataProvider Pipeline"]
+    PROV --> CHECK{"X-Inertia Header?"}
+    CHECK -- "No (Initial Load)" --> ROOT["Root View (_inertia.php) + Optional SSR"]
+    CHECK -- "Yes (SPA Navigation)" --> JSON["JSON Page Object (component, props, url, version)"]
+```
+
+## Key Capabilities
+
+<CardGrid>
+  <Card title="Hybrid & Full SPA Routing" icon="rocket">
+    Adopt Inertia gradually on specific templates without breaking existing Markup Regions or `_main.php` layouts, or enable Full SPA mode across every frontend template.
+  </Card>
+  <Card title="Custom Page Classes & v3 Props" icon="document">
+    Keep template files to a single line with `InteractWithInertia` and ship `defer()`, `scroll()`, `merge()`, `once()`, `optional()`, and `always()` props natively.
+  </Card>
+  <Card title="3-Tier DataProviders & TypeScript" icon="setting">
+    Serialize ProcessWire fields, focal-point images, repeaters, and relations cleanly, and generate strongly typed `inertia.d.ts` interfaces and `*Page.php` classes.
+  </Card>
+  <Card title="Fault-Tolerant SSR & Forms" icon="approve-check">
+    Dispatch initial renders to a local Node or Bun SSR server with automatic client-side fallback, JSON-to-POST syncing, CSRF cookies, and live Precognition validation.
+  </Card>
+</CardGrid>
+
+<Aside type="note" title="Protocol Layer Without Admin Chrome">
+  Inertia is a pure protocol and rendering module. It does not add an Admin UI page of its own. All settings live under **Modules > Configure > Inertia**, and scaffolding, TypeScript generation, and SSR lifecycle management are handled through `vendor/bin/wire` CLI commands.
+</Aside>
+
+<NextSteps
+  items={[
+    { title: 'Why Inertia?', description: 'Compare classic templates, Hybrid Mode, and Full SPA Mode.', href: '/inertia/why-inertia/' },
+    { title: 'How It Works', description: 'Trace the initial HTML load, XHR JSON visits, and asset versioning.', href: '/inertia/how-it-works/' },
+    { title: 'Installation', description: 'Install the Composer package and scaffold your Vue, React, or Svelte stack.', href: '/inertia/installation/' },
+    { title: 'Quickstart', description: 'Render your first Inertia page from a ProcessWire Custom Page Class.', href: '/inertia/quickstart/' },
+  ]}
+/>

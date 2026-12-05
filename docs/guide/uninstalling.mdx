@@ -1,0 +1,85 @@
+---
+title: Upgrading & Uninstalling
+description: Safely remove Inertia from a ProcessWire site, respect dependent modules such as React, and clean up generated starter files.
+---
+
+import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import NextSteps from '../../../components/NextSteps.astro';
+
+Inertia stores only its module configuration in ProcessWire and creates no custom database tables.
+
+<Aside type="caution" title="Check Dependent Modules First">
+  First-party modules such as `React`, `Entries`, and `WireConsole` depend on `Inertia`. ProcessWire prevents uninstalling `Inertia` while any dependent module is still installed. Uninstall dependent modules first before removing `Inertia`.
+</Aside>
+
+## Upgrading Inertia
+
+Always take a database backup (`php vendor/bin/wire db:backup`) before upgrading in production.
+
+<Tabs>
+  <TabItem label="Composer (Recommended)">
+    <Steps>
+    1. Update the package and refresh modules so ProcessWire runs `___upgrade()` automatically:
+
+       ```bash
+       composer update trk/processwire-inertia
+       php vendor/bin/wire module:refresh
+       ```
+    </Steps>
+  </TabItem>
+  <TabItem label="ProcessWire Admin">
+    <Steps>
+    1. Open **Setup -> Upgrades** (with `ProcessWireUpgrade`) or navigate to **Modules -> New** and use **Add Module from Directory** (`Inertia`), **Add Module from URL**, or **Add Module from Upload** (ZIP archive) to replace the module files.
+    2. Click **Modules -> Refresh** so ProcessWire detects the new version and executes `___upgrade()` automatically.
+    </Steps>
+  </TabItem>
+  <TabItem label="Manual Upload (site/modules/)">
+    <Steps>
+    1. Replace `site/modules/Inertia/` with the new release directory.
+    2. Open **Modules -> Refresh** in the ProcessWire Admin (or run `php vendor/bin/wire module:refresh`) so `___upgrade()` executes cleanly.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+## Uninstall Steps
+
+<Steps>
+
+1. **Uninstall any dependent modules**
+
+   Open **Modules > Site** and uninstall `React` (and any modules depending on `React`) if they are installed.
+
+2. **Uninstall Inertia**
+
+   Open **Modules > Configure > Inertia**, expand the **Uninstall** section at the bottom, check **Uninstall**, and click **Submit**.
+
+   Or run the CLI command:
+
+   ```bash
+   php vendor/bin/wire module:uninstall Inertia
+   ```
+
+   `Inertia::___uninstall()` clears module-managed caches and removes Inertia hooks cleanly.
+
+3. **Remove the Composer package (optional)**
+
+   ```bash
+   composer remove trk/processwire-inertia
+   ```
+
+4. **Clean up project starter files (optional)**
+
+   Inertia never deletes files you own inside `site/`. If you no longer need them, remove these files manually:
+   - `site/templates/_inertia.php`
+   - `site/templates/assets/js/inertia.ts` and `site/templates/assets/js/types/inertia.d.ts`
+   - Custom providers inside `site/inertia/`
+   - Any `use InteractWithInertia;` references inside `site/classes/DefaultPage.php`
+
+</Steps>
+
+<NextSteps
+  items={[
+    { title: 'Installation', description: 'Reinstall Inertia or scaffold a different frontend stack.', href: '/inertia/installation/' },
+    { title: 'Configuration', description: 'Switch back to Hybrid Mode instead of uninstalling.', href: '/inertia/configuration/' },
+  ]}
+/>

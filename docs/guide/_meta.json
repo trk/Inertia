@@ -1,0 +1,42 @@
+{
+  "slug": "inertia",
+  "title": "Inertia",
+  "version": "0.1.6",
+  "icon": "laptop",
+  "qualityGate": "v2",
+  "sidebar": [
+    {
+      "label": "Overview",
+      "items": [
+        { "label": "Introduction", "slug": "inertia" },
+        { "label": "Why Inertia?", "slug": "inertia/why-inertia" },
+        { "label": "How It Works", "slug": "inertia/how-it-works" }
+      ]
+    },
+    {
+      "label": "Get Started",
+      "items": [
+        { "label": "Installation", "slug": "inertia/installation" },
+        { "label": "Quickstart", "slug": "inertia/quickstart" },
+        { "label": "Configuration", "slug": "inertia/configuration" },
+        { "label": "Uninstalling", "slug": "inertia/uninstalling" }
+      ]
+    },
+    {
+      "label": "Using Inertia",
+      "items": [
+        { "label": "Page Classes & Props", "slug": "inertia/page-classes-and-props" },
+        { "label": "Forms, Validation & Redirects", "slug": "inertia/forms-validation-and-redirects" },
+        { "label": "Data Providers & TypeScript Types", "slug": "inertia/data-providers-and-types" },
+        { "label": "SSR & Performance", "slug": "inertia/ssr-and-performance" }
+      ]
+    },
+    {
+      "label": "Developers & Operations",
+      "items": [
+        { "label": "Extending & Module Integration", "slug": "inertia/extending-and-modules" },
+        { "label": "CLI, Testing & Troubleshooting", "slug": "inertia/cli-testing-and-troubleshooting" }
+      ]
+    }
+  ]
+}
