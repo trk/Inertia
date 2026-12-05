@@ -6,7 +6,7 @@ namespace ProcessWire;
 
 return [
 	'title' => __('Inertia', __FILE__),
-	'version' => 16,
+	'version' => 17,
 	'summary' => __('Standalone Inertia.js v3 server-side protocol adapter for ProcessWire with Deferred/Merge/Once/Scroll props, Vite versioning, and fault-tolerant SSR.', __FILE__),
 	'href' => 'https://github.com/trk/Inertia',
 	'author' => 'Iskender TOTOGLU @trk @ukyo',
