@@ -280,11 +280,11 @@ final class LayeringScanner
 
 		$violations = [];
 		foreach ($files as $path => $contents) {
-			if (!str_ends_with($path, '.module.php') || str_contains($path, '/')) {
+			if ((!str_ends_with($path, '.module.php') && !str_ends_with($path, '.info.php')) || str_contains($path, '/')) {
 				continue;
 			}
 			$requires = self::parseRequires($contents);
-			$isMainModule = $path === self::MAIN_MODULE . '.module.php';
+			$isMainModule = $path === self::MAIN_MODULE . '.info.php';
 			$allowed = $isMainModule ? $allowedForMain : $allowedForCompanions;
 			foreach ($requires as $requirement) {
 				if (!in_array($requirement, $allowed, true)) {
@@ -381,7 +381,7 @@ test('enforces zero core-API nullsafe chains, zero legacy shims, and composer.js
 	$composerRaw = (string) file_get_contents($root . '/composer.json');
 	/** @var array<string, mixed> $composer */
 	$composer = json_decode($composerRaw, true, 16, JSON_THROW_ON_ERROR);
-	$info = \ProcessWire\Inertia::getModuleInfo();
+	$info = (require dirname(__DIR__, 2) . '/Inertia.info.php');
 
 	expect($composer['description'] ?? null)->toBe($info['summary'] ?? null)
 		->and($composer['homepage'] ?? null)->toBe($info['href'] ?? null)
