@@ -5470,3 +5470,64 @@ it('supports Precognition live validation, useHttp JSON/validationErrors helpers
 		$inertia->resetState();
 	}
 });
+
+
+it('disables LanguageFunctions entity encoding during classic ProcessController::execute() for Inertia processes and restores it afterward', function (): void {
+	$wire = wire();
+	$prevEntityEncode = \ProcessWire\__(true, 'entityEncode', true);
+	$prevUser = $wire->user;
+	$super = $wire->users->get('roles=superuser');
+	if ($super instanceof User && $super->id > 0) {
+		$wire->users->setCurrentUser($super);
+	}
+
+	if (!class_exists('ProcessInertiaEntityEncodeProbe', false)) {
+		eval('class ProcessInertiaEntityEncodeProbe extends \Totoglu\Inertia\ProcessInertia {
+			public string $observedLabel = "";
+			public function init(): void {}
+			public function inertiaFullPageAdmin(): bool { return false; }
+			public function ___execute(): string {
+				$this->observedLabel = $this->_("Catalog & Inventory");
+				return $this->observedLabel;
+			}
+		}');
+	}
+	if (!class_exists('ProcessClassicEntityEncodeProbe', false)) {
+		eval('class ProcessClassicEntityEncodeProbe extends \ProcessWire\Process {
+			public function init(): void {}
+			public function ___execute(): string {
+				return $this->_("Catalog & Inventory");
+			}
+		}');
+	}
+
+	try {
+		/** @var \Totoglu\Inertia\ProcessInertia $inertiaProcess */
+		$inertiaProcess = new \ProcessInertiaEntityEncodeProbe();
+		$wire->wire($inertiaProcess);
+
+		$controller = new \ProcessWire\ProcessController();
+		$wire->wire($controller);
+		$controller->setProcess($inertiaProcess);
+		$output = (string) $controller->execute();
+
+		expect($output)->toBe('Catalog & Inventory')
+			->and(\ProcessWire\__(true, 'entityEncode'))->toBe(true);
+
+		// Classic non-Inertia Process must retain entity encoding untouched
+		/** @var \ProcessWire\Process $classicProcess */
+		$classicProcess = new \ProcessClassicEntityEncodeProbe();
+		$wire->wire($classicProcess);
+		$classicController = new \ProcessWire\ProcessController();
+		$wire->wire($classicController);
+		$classicController->setProcess($classicProcess);
+		$classicOutput = (string) $classicController->execute();
+
+		expect($classicOutput)->toBe('Catalog &amp; Inventory');
+	} finally {
+		if ($prevUser instanceof User) {
+			$wire->users->setCurrentUser($prevUser);
+		}
+		\ProcessWire\__(true, 'entityEncode', is_bool($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode) ? $prevEntityEncode : true);
+	}
+});
