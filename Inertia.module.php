@@ -118,6 +118,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	/** @var list<TemplateFile> Stack of currently rendering TemplateFile instances */
 	private array $activeTemplateFiles = [];
 
+	/** @var list<bool|int|string|array<mixed>|null> Saved entityEncode states for classic embedded ProcessController::execute() */
+	private array $processEntityEncodeStack = [];
+
 	/** @var PageResponse|null PageResponse that has already been rendered via renderPageResponse() in the current cycle */
 	private ?PageResponse $renderedPageResponse = null;
 
@@ -448,6 +451,8 @@ class Inertia extends WireData implements Module, ConfigurableModule
 
 		$this->readyHooksRegistered = true;
 		$wire->addHookBefore('Page::render', $this, 'hookBeforePageRender', ['priority' => 1]);
+		$wire->addHookBefore('ProcessController::execute', $this, 'hookBeforeProcessControllerExecute', ['priority' => 5]);
+		$wire->addHookAfter('ProcessController::execute', $this, 'hookAfterProcessControllerExecute', ['priority' => 999]);
 		$wire->addHookBefore('TemplateFile::render', $this, 'hookBeforeTemplateFileRender');
 		$wire->addHookAfter('TemplateFile::render', $this, 'hookAfterTemplateFileRender');
 		$wire->addHookAfter('Page::render', $this, 'hookAfterPageRender', ['priority' => 99]);
@@ -1538,9 +1543,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			return $callback();
 		} finally {
 			if (function_exists('ProcessWire\\__')) {
-				$restoreVal = is_bool($prevEntityEncode) || is_int($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode)
+				$restoreVal = is_bool($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode)
 					? $prevEntityEncode
-					: true;
+					: ($prevEntityEncode === 0 ? false : true);
 				__(true, 'entityEncode', $restoreVal);
 			}
 		}
@@ -2090,8 +2095,69 @@ class Inertia extends WireData implements Module, ConfigurableModule
 		}
 	}
 
+	/**
+	 * Disable ProcessWire `LanguageFunctions` HTML entity encoding during classic `ProcessController::execute()`
+	 * for Inertia-enabled `Process` modules (embedded `Setup > <Module>` initial loads) so `$this->_()` / `__()`
+	 * return raw UTF-8 strings (`&`, `'`, `<`, `>`) for Inertia JSON props instead of `&amp;` / `&#039;`.
+	 * Leaves classic non-Inertia `Process` modules and `navJSON` flyout endpoints untouched.
+	 */
+	protected function hookBeforeProcessControllerExecute(HookEvent $event): void
+	{
+		$controller = $event->object;
+		if (!$controller instanceof ProcessController) {
+			return;
+		}
+
+		if (strtolower(trim((string) $event->wire()->input->urlSegment1)) === 'navjson') {
+			return;
+		}
+
+		try {
+			$process = $controller->getProcess();
+		} catch (Throwable) {
+			return;
+		}
+
+		if (!$process instanceof Process || !$this->isProcessInertiaEnabled($process)) {
+			return;
+		}
+
+		$prevEntityEncode = function_exists('ProcessWire\\__') ? __(true, 'entityEncode', false) : null;
+		$this->processEntityEncodeStack[] = is_bool($prevEntityEncode) || is_int($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode)
+			? $prevEntityEncode
+			: null;
+	}
+
+	/**
+	 * Restore ProcessWire `LanguageFunctions` entity encoding immediately after `ProcessController::execute()`
+	 * finishes, before `AdminTheme` renders ProcessWire's native chrome.
+	 */
+	protected function hookAfterProcessControllerExecute(HookEvent $event): void
+	{
+		$this->restoreProcessEntityEncoding();
+	}
+
+	private function restoreProcessEntityEncoding(): void
+	{
+		if ($this->processEntityEncodeStack === []) {
+			return;
+		}
+
+		$prevEntityEncode = array_pop($this->processEntityEncodeStack);
+		if (function_exists('ProcessWire\\__')) {
+			$restoreVal = is_bool($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode)
+				? $prevEntityEncode
+				: ($prevEntityEncode === 0 ? false : true);
+			__(true, 'entityEncode', $restoreVal);
+		}
+	}
+
 	protected function hookAfterPageRender(HookEvent $event): void
 	{
+		while ($this->processEntityEncodeStack !== []) {
+			$this->restoreProcessEntityEncoding();
+		}
+
 		$wire = $event->wire();
 		$arg0 = $event->arguments(0);
 		if (is_string($arg0) && $arg0 !== '' && $wire->sanitizer->fieldName($arg0) === $arg0) {
