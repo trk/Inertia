@@ -320,6 +320,16 @@ class Inertia extends WireData implements Module, ConfigurableModule
 		} catch (Throwable $e) {
 			$wire->log->error('Inertia uninstall session cleanup failed: ' . $e->getMessage());
 		}
+
+		try {
+			$cacheDir = rtrim((string) $wire->config->paths->cache, '/\\');
+			$pidFile = $cacheDir !== '' ? $cacheDir . '/inertia-ssr.pid' : '';
+			if ($pidFile !== '' && !is_link($pidFile) && is_file($pidFile)) {
+				$wire->files->unlink($pidFile, $cacheDir);
+			}
+		} catch (Throwable $e) {
+			$wire->log->error('Inertia uninstall SSR PID cleanup failed: ' . $e->getMessage());
+		}
 	}
 
 	/**
@@ -2005,6 +2015,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	private function evictPageRenderCacheIfCreated(Page $page, HookEvent $event): void
 	{
+		if ($this->request->isDemoMode()) {
+			return;
+		}
 		$template = $page->template;
 		if (!$template instanceof Template || (int) $template->cache_time <= 0) {
 			return;
@@ -2350,6 +2363,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	protected function hookAfterSchemaSaved(HookEvent $event): void
 	{
+		if ($this->request->isDemoMode()) {
+			return;
+		}
 		$this->resolver->clearOnceCache();
 
 		$wire = $event->wire();
@@ -2371,6 +2387,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	protected function hookAfterPageSavedOrDeleted(HookEvent $event): void
 	{
+		if ($this->request->isDemoMode()) {
+			return;
+		}
 		$page = $event->arguments(0);
 		if (!$page instanceof Page || $page->id <= 0) {
 			return;
@@ -2613,7 +2632,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 				}
 			}
 		} catch (Throwable $e) {
-			$wire->log->error('Inertia redirect notice persistence failed: ' . $e->getMessage());
+			if (!(bool) $wire->config->demo) {
+				$wire->log->error('Inertia redirect notice persistence failed: ' . $e->getMessage());
+			}
 		}
 	}
 
@@ -2641,7 +2662,14 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	public static function resolveAdminUrl(Config $config): string
 	{
-		return (string) ($config->urls->admin ?: ($config->urls->get('admin') ?: '/processwire/'));
+		$adminUrl = (string) ($config->urls->admin ?: $config->urls->get('admin'));
+		if ($adminUrl !== '') {
+			return $adminUrl;
+		}
+
+		$rootUrl = (string) ($config->urls->root ?: '/');
+
+		return rtrim($rootUrl, '/') . '/';
 	}
 
 	/**
@@ -2715,7 +2743,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			$session->removeNotices();
 			$notices->removeAll();
 		} catch (Throwable $e) {
-			$wire->log->error(sprintf($this->_('Inertia flash notice collection failed: %s'), $e->getMessage()));
+			if (!(bool) $wire->config->demo) {
+				$wire->log->error(sprintf($this->_('Inertia flash notice collection failed: %s'), $e->getMessage()));
+			}
 		}
 
 		return [
@@ -3005,24 +3035,24 @@ class Inertia extends WireData implements Module, ConfigurableModule
 	 */
 	public function enforceDemoModeGuard(): bool
 	{
-		if (!$this->request->isDemoModeBlocked()) {
-			return false;
-		}
-
 		$wire = $this->wire();
 		$page = $wire->page;
+		$isProcessLogin = false;
 		if ($page instanceof Page && $page->id > 0 && $page->template instanceof Template && $page->template->name === 'admin') {
 			$rawProcess = $page->getUnformatted('process') ?: $page->process;
 			$processName = $rawProcess instanceof Process ? $rawProcess->className() : (string) $rawProcess;
-			if ($processName === 'ProcessLogin') {
-				return false;
-			}
+			$isProcessLogin = $processName === 'ProcessLogin';
+		}
+
+		if ($this->request->isDemoMode() && $this->inAdmin() && !$isProcessLogin) {
+			$wire->config->js('demo', true);
+		}
+
+		if (!$this->request->isDemoModeBlocked() || $isProcessLogin) {
+			return false;
 		}
 
 		$this->request->purgeMutatingGlobals();
-		if ($this->inAdmin()) {
-			$wire->config->js('demo', true);
-		}
 
 		if (!$this->demoWarningEmitted) {
 			$this->demoWarningEmitted = true;
@@ -3064,7 +3094,9 @@ class Inertia extends WireData implements Module, ConfigurableModule
 			$this->wire($panel);
 			$bar->addPanel($panel, 'inertia-panel');
 		} catch (Throwable $e) {
-			$this->wire()->log->error(sprintf($this->_('Inertia Tracy panel registration failed: %s'), $e->getMessage()));
+			if (!(bool) $this->wire()->config->demo) {
+				$this->wire()->log->error(sprintf($this->_('Inertia Tracy panel registration failed: %s'), $e->getMessage()));
+			}
 		}
 	}
 

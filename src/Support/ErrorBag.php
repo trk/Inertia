@@ -111,7 +111,9 @@ final class ErrorBag extends Wire
 
 			return $val;
 		} catch (Throwable $e) {
-			$wire->log->error(sprintf($this->_('Inertia session read (%1$s) failed: %2$s'), $key, $e->getMessage()));
+			if (!(bool) $wire->config->demo) {
+				$wire->log->error(sprintf($this->_('Inertia session read (%1$s) failed: %2$s'), $key, $e->getMessage()));
+			}
 
 			return null;
 		}
@@ -131,7 +133,9 @@ final class ErrorBag extends Wire
 				$session->setFor(self::SESSION_NAMESPACE, $key, $value);
 			}
 		} catch (Throwable $e) {
-			$wire->log->error(sprintf($this->_('Inertia session write (%1$s) failed: %2$s'), $key, $e->getMessage()));
+			if (!(bool) $wire->config->demo) {
+				$wire->log->error(sprintf($this->_('Inertia session write (%1$s) failed: %2$s'), $key, $e->getMessage()));
+			}
 		}
 	}
 

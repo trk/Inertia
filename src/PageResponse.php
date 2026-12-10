@@ -326,7 +326,9 @@ class PageResponse extends Wire implements JsonSerializable, Stringable
 		try {
 			return $this->toOutput();
 		} catch (Throwable $e) {
-			$this->wire()->log->error(sprintf($this->_('Inertia PageResponse render error: %s'), $e->getMessage()));
+			if (!(bool) $this->wire()->config->demo) {
+				$this->wire()->log->error(sprintf($this->_('Inertia PageResponse render error: %s'), $e->getMessage()));
+			}
 
 			return '';
 		}

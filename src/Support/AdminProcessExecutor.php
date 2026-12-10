@@ -51,7 +51,7 @@ final class AdminProcessExecutor extends Wire
 
 		$response->setHeader('X-Frame-Options', 'SAMEORIGIN');
 		$request->syncInboundInput((bool) $this->module->syncJsonToPost);
-		$this->module->enforceDemoModeGuard();
+		$demoBlocked = $this->module->enforceDemoModeGuard();
 
 		// Allow classic AdminThemeUikit flyout navigation requests (`navJSON`) to run through standard admin.php
 		if (strtolower((string) $wire->input->urlSegment1) === 'navjson') {
@@ -129,6 +129,27 @@ final class AdminProcessExecutor extends Wire
 					}
 
 					return;
+				}
+
+				if ($demoBlocked && !$request->isInertia()) {
+					$acceptHeader = strtolower((string) ($request->header('Accept') ?? ''));
+					if ((bool) $wire->config->ajax || $request->isJson() || str_contains($acceptHeader, 'application/json')) {
+						$response->setStatusCode(403);
+						$response->setHeader('Content-Type', 'application/json; charset=utf-8');
+						$response->setHeader('Cache-Control', 'no-store, private');
+						$response->applyHeaders();
+						$encoded = json_encode(
+							[
+								'ok' => false,
+								'error' => 'Changes cannot be saved in demo mode.',
+							],
+							JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+						);
+						$event->replace = true;
+						$event->return = is_string($encoded) ? $encoded : '{"ok":false,"error":"Changes cannot be saved in demo mode."}';
+
+						return;
+					}
 				}
 
 				if (

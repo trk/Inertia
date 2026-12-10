@@ -96,7 +96,7 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 	 */
 	public function dispatch(array $pageObject): ?SsrResponse
 	{
-		if (!$this->enabled) {
+		if (!$this->enabled || (bool) $this->wire()->config->demo) {
 			return null;
 		}
 
@@ -182,6 +182,15 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 	 */
 	public function shutdown(): array
 	{
+		if ((bool) $this->wire()->config->demo) {
+			return [
+				'ok' => false,
+				'url' => self::endpointUrl($this->url, 'shutdown'),
+				'status' => 403,
+				'error' => 'SSR process management is disabled in demo mode.',
+			];
+		}
+
 		return $this->probeEndpoint('shutdown', 'POST', '{}');
 	}
 
@@ -191,6 +200,14 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 	private function probeEndpoint(string $endpoint, string $method, ?string $jsonBody): array
 	{
 		$endpointUrl = self::endpointUrl($this->url, $endpoint);
+		if ((bool) $this->wire()->config->demo) {
+			return [
+				'ok' => false,
+				'url' => $endpointUrl,
+				'status' => 403,
+				'error' => 'SSR requests are disabled in demo mode.',
+			];
+		}
 		$target = $this->resolveSafeTarget($endpointUrl);
 		if ($target === null) {
 			return [
@@ -608,6 +625,10 @@ class HttpGateway extends Wire implements SsrGatewayInterface
 
 	private function logSsrFailure(string $message): void
 	{
+		if ((bool) $this->wire()->config->demo) {
+			return;
+		}
+
 		try {
 			$this->wire()->log->save('inertia-ssr', $message);
 		} catch (Throwable) {

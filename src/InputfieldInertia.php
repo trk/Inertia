@@ -128,6 +128,10 @@ abstract class InputfieldInertia extends Inputfield implements InertiaSerializab
 
 			return is_array($payload) ? $payload : $raw;
 		});
+		if ((bool) $this->wire()->config->demo) {
+			$data['readOnly'] = true;
+			$data['demoMode'] = true;
+		}
 
 		$attrId = Request::scalarString($this->attr('id'));
 		$name = Request::scalarString($this->attr('name'));
@@ -161,6 +165,10 @@ abstract class InputfieldInertia extends Inputfield implements InertiaSerializab
 
 			return is_array($payload) ? $payload : $raw;
 		});
+		if ((bool) $this->wire()->config->demo) {
+			$data['readOnly'] = true;
+			$data['demoMode'] = true;
+		}
 		$data['readOnly'] = true;
 
 		$component = is_string($data['component'] ?? null) ? $data['component'] : $this->inertiaComponent();

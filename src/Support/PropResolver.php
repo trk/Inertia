@@ -1134,14 +1134,16 @@ final class PropResolver extends Wire
 					return $cached['value'];
 				}
 			} catch (Throwable $e) {
-				$this->wire()->log->error('Inertia OnceProp cache read failed: ' . $e->getMessage());
+				if (!(bool) $this->wire()->config->demo) {
+					$this->wire()->log->error('Inertia OnceProp cache read failed: ' . $e->getMessage());
+				}
 			}
 		}
 
 		$raw = $prop($this->activeRequest);
 		$evaluated = $this->evaluateValue($raw, $path, $bypassPartialFilter, $depth + 1);
 
-		if ($effectiveTtl !== null && $effectiveTtl > 0 && $cacheKey !== null) {
+		if ($effectiveTtl !== null && $effectiveTtl > 0 && $cacheKey !== null && !(bool) $this->wire()->config->demo) {
 			try {
 				$this->wire()->cache->saveFor(
 					self::ONCE_CACHE_NAMESPACE,
@@ -1211,7 +1213,9 @@ final class PropResolver extends Wire
 
 			return "p{$page->id}:l{$langId}{$authSegment}:{$digest}";
 		} catch (Throwable $e) {
-			$this->wire()->log->error('Inertia OnceProp cache key resolution failed: ' . $e->getMessage());
+			if (!(bool) $this->wire()->config->demo) {
+				$this->wire()->log->error('Inertia OnceProp cache key resolution failed: ' . $e->getMessage());
+			}
 
 			return null;
 		}
@@ -1248,7 +1252,9 @@ final class PropResolver extends Wire
 
 			return $cacheTime;
 		} catch (Throwable $e) {
-			$this->wire()->log->error('Inertia template cache TTL resolution failed: ' . $e->getMessage());
+			if (!(bool) $this->wire()->config->demo) {
+				$this->wire()->log->error('Inertia template cache TTL resolution failed: ' . $e->getMessage());
+			}
 
 			return null;
 		}
@@ -1259,6 +1265,10 @@ final class PropResolver extends Wire
 	 */
 	public function clearOnceCache(): void
 	{
+		if ((bool) $this->wire()->config->demo) {
+			return;
+		}
+
 		try {
 			$this->wire()->cache->deleteFor(self::ONCE_CACHE_NAMESPACE);
 		} catch (Throwable $e) {
@@ -1277,6 +1287,10 @@ final class PropResolver extends Wire
 	 */
 	public function clearOnceCacheForPage(Page $page, string $eventMethod = 'saved'): void
 	{
+		if ((bool) $this->wire()->config->demo) {
+			return;
+		}
+
 		if ($page->id <= 0 || !$page->template instanceof Template) {
 			return;
 		}

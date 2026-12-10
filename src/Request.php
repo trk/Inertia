@@ -1316,6 +1316,9 @@ class Request extends Wire
 
 	private function logRequestError(string $context, Throwable $e): void
 	{
+		if ((bool) $this->wire()->config->demo) {
+			return;
+		}
 		try {
 			$this->wire()->log->error("Inertia Request {$context} failed: " . $e->getMessage());
 		} catch (Throwable) {

@@ -40,7 +40,6 @@ class InertiaConfig extends ModuleConfig
 	public function getInputfields(): InputfieldWrapper
 	{
 		$wire = $this->wire();
-		$wire->classLoader->addNamespace('Totoglu\\Inertia', __DIR__ . '/src/');
 		$modules = $wire->modules;
 		$templates = $wire->templates;
 		$values = array_merge($this->getDefaults(), $this->getArray());
