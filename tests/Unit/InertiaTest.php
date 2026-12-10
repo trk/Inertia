@@ -5531,3 +5531,73 @@ it('disables LanguageFunctions entity encoding during classic ProcessController:
 		\ProcessWire\__(true, 'entityEncode', is_bool($prevEntityEncode) || is_string($prevEntityEncode) || is_array($prevEntityEncode) ? $prevEntityEncode : true);
 	}
 });
+
+it('enforces demo mode across HttpGateway::shutdown, InputfieldInertia render props, and admin GET js flag', function (): void {
+	$wire = wire();
+	$config = $wire->config;
+	$inertia = inertia();
+	$prevDemo = (bool) $config->demo;
+	$prevPage = $wire->page;
+	$prevJsDemo = $config->js('demo');
+
+	try {
+		$config->demo = true;
+		$inertia->resetState();
+
+		$gateway = new \Totoglu\Inertia\Ssr\HttpGateway('http://127.0.0.1:13714');
+		$wire->wire($gateway);
+		$shutdownRes = $gateway->shutdown();
+		expect($shutdownRes['ok'])->toBeFalse()
+			->and($shutdownRes['status'])->toBe(403);
+
+		$adminPage = $wire->pages->get($config->adminRootPageID);
+		if ($adminPage->id > 0) {
+			$wire->wire('page', $adminPage);
+			$inertia->request->fake([], 'GET');
+			expect($inertia->enforceDemoModeGuard())->toBeFalse()
+				->and($config->js('demo'))->toBeTrue();
+		}
+
+		$field = new class extends \Totoglu\Inertia\InputfieldInertia {
+			public function inertiaComponent(): string
+			{
+				return 'DemoTestField';
+			}
+		};
+		$wire->wire($field);
+		$field->attr('name', 'demo_field');
+		$rendered = $field->render();
+		expect($rendered)->toContain('&quot;readOnly&quot;:true')
+			->and($rendered)->toContain('&quot;demoMode&quot;:true');
+	} finally {
+		$config->demo = $prevDemo;
+		$config->js('demo', $prevJsDemo);
+		if ($prevPage instanceof Page) {
+			$wire->wire('page', $prevPage);
+		}
+		$inertia->resetState();
+	}
+});
+
+it('resolves admin URL without hardcoded /processwire/ fallback and cleans up inertia-ssr.pid on uninstall', function (): void {
+	$wire = wire();
+	$inertia = inertia();
+
+	$customConfig = new \ProcessWire\Config();
+	$customConfig->urls = new \ProcessWire\Paths('/');
+	$customConfig->urls->set('admin', '/custom-panel/');
+	expect(\ProcessWire\Inertia::resolveAdminUrl($customConfig))->toBe('/custom-panel/');
+
+	$bareConfig = new \ProcessWire\Config();
+	$bareConfig->urls = new \ProcessWire\Paths('/');
+	expect(\ProcessWire\Inertia::resolveAdminUrl($bareConfig))->toBe('/');
+
+	$cacheDir = rtrim((string) $wire->config->paths->cache, '/\\');
+	$pidFile = $cacheDir !== '' ? $cacheDir . '/inertia-ssr.pid' : '';
+	if ($pidFile !== '' && is_dir($cacheDir)) {
+		$wire->files->filePutContents($pidFile, '99999', LOCK_EX);
+		expect(is_file($pidFile))->toBeTrue();
+		$inertia->___uninstall();
+		expect(is_file($pidFile))->toBeFalse();
+	}
+});
